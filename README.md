@@ -1,8 +1,8 @@
 # OpenCode CLI bridge for DSH（Beta）
 
-把本机 **OpenCode CLI** 接成 DSH 主模型可调用的外部执行后端。它的目标不是“多接一个工具”或“强制外派”，而是**在主模型判断值得时，把适合委派的独立实质工作直接交给 OpenCode worker，让主模型把精力留给需求判断、任务书、核验与整合**。一句话：**用可控的外派开销，换主模型的上下文、token 与注意力。**
+将 OpenCode CLI 接入 DSH，用于委派任务。
 
-它是把任务外派给独立 OpenCode worker 的桥，不是 DSH 内置 Agent Teams/子代理的替代品。
+Connect OpenCode CLI to DSH for task delegation.
 
 > 当前版本：`1.1.0-beta.1`。已验证环境：Windows 上的 DSH Desktop `0.3.0-rc.5` 与 `0.4.0-rc.1`、OpenCode CLI `2.6.7`（示例配置使用 `opencode-go` 模型）。`0.4.0-rc.1` 已完成 Host/Client 加载与真实外部 provider 调用回归；其他 DSH 版本与 Linux/macOS 尚未实机验证。
 
