@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "OpenCode CLI bridge",
+    "description": "DSH bridge that lets the main model delegate tasks to OpenCode CLI workers on a separate model/account. With the per-session switch ON, delegating directly without asking is permitted only for substantive work where briefing, waiting, and review are worth the cost and the deliverable and acceptance criteria are independently verifiable; otherwise the main model handles the task itself, especially short questions and judgment calls, and an explicit user request for the main model's own judgment or no delegation overrides delegation. Parallelize only genuinely independent qualifying work (one qualifying lane is fine; no forced fan-out), verify key claims, edits, and tests, and recover proportionally by retrying only when useful or falling back directly. Discover all local models, choose menu visibility and the active model, reuse persistent lanes with per-model budgets and automatic handoff, and follow every delegation and failure in DSH Background Jobs."
+  }
+}

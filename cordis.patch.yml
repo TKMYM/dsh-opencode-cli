@@ -1,0 +1,61 @@
+- insert:
+    - id: opencode-cli
+      name: '@local/dsh-opencode-cli'
+      config:
+        command: opencode
+        providerName: opencode
+        # 会话级模型菜单的默认值；也作为未选择时主模型调用 CLI 的默认模型。
+        model: 'opencode-go/deepseek-v4.1-flash'
+        # 初始显示在调用菜单里的模型（也作为首次启动的默认显示集合）；可在输入栏“显示设置”中随时增删。
+        # id 必须能被本机 OpenCode CLI 使用，label 只影响菜单文案。
+        models:
+          - id: 'opencode-go/deepseek-v4.1-flash'
+            label: 'DeepSeek V4.1 Flash 1214'
+          - id: 'opencode-go/deepseek-v4.1-flash-fast'
+            label: 'DeepSeek V4.1 Flash Fast'
+          - id: 'opencode-go/kimi-k3.1-pro'
+            label: 'Kimi K3.1 Pro'
+          - id: 'opencode-go/glm-5.4'
+            label: 'GLM-5.4'
+        cwd: ''
+        # 启动时用本机 `opencode models` 发现全部可用模型并校验显式配置项。
+        discoverModels: true
+        discoveryTimeoutMs: 8000
+        # true：把本机发现的其它模型也加入可选目录，用户可在次级菜单的“显示设置”中勾选显示。
+        # 显示集合按会话保存于 live Host 内存；重启后回到上面显式 models 的四个默认项。
+        includeDiscovered: true
+        # 0 = 不安装插件超时计时器；只有显式正数才限时。调用方取消仍会终止 CLI。
+        timeoutMs: 0
+        # 每个持久 worker 的上下文预算（按 OpenCode JSON step_finish 的 token 用量估算）。
+        # 本机四个可选模型均为 100 万级上下文；400000 约占最小窗口的 40%，其余留给当前任务、工具往返和输出。
+        # 达到预算后，下一任务前会自动让旧 worker 生成交接摘要，并在新 session 中携带摘要接力。换用小窗口模型时请下调。
+        rotateAtTokens: 400000
+        # 按模型覆盖预算：OpenCode /api/model 中其余 33 个模型窗口 >=1,000,000，沿用 400000（约 38%–40%）。
+        # 下面 10 个目录内模型的真实窗口小于 1M，统一按窗口的 40% 下调，避免切到小窗口模型后过晚交接。
+        rotateAtTokensByModel:
+          # 200,000 → 80,000
+          opencode/deepseek-v4.1-flash-free: 80000
+          opencode/mimo-v2.6-flash-free: 80000
+          opencode/big-pickle: 80000
+          # 262,144 → 104,857
+          opencode/flint-v1.1-free: 104857
+          opencode/iceman-free: 104857
+          opencode/nemotron-3.5-lightning-free: 104857
+          # 400,000 → 160,000
+          opencode-go/gpt-6-luna: 160000
+          opencode-go/gpt-5.6-luna: 160000
+          # 432,000 → 172,800
+          opencode-go/claude-haiku-5-5: 172800
+          # 500,000 → 200,000
+          opencode-go/grok-4.7: 200000
+        # 自动生成交接摘要的单次 CLI 调用超时（毫秒）；交接失败时使用有界机械摘要兜底。
+        handoffTimeoutMs: 60000
+        maxOutputBytes: 12000
+- insert:
+    - id: opencode-subagent-tool
+      name: '@deepseek-ai/dsh-tool-subagent'
+      disabled: false
+      config:
+        provider: opencode
+        toolName: delegate_to_opencode
+        maxDepth: provider-managed
