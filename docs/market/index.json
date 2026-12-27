@@ -1,0 +1,78 @@
+{
+  "format": 1,
+  "title": {
+    "en": "OpenCode CLI bridge for DSH",
+    "zh": "OpenCode CLI bridge for DSH"
+  },
+  "description": {
+    "en": "Delegate substantive tasks from DSH to persistent OpenCode CLI workers on a separate model or account.",
+    "zh": "把 DSH 中足够实质的任务按条件委派给独立模型或账号上的 OpenCode CLI worker。"
+  },
+  "metadata": {
+    "categories": {
+      "delegation": {
+        "title": {
+          "en": "Delegation",
+          "zh": "委派与协作"
+        }
+      }
+    },
+    "labels": {
+      "beta": {
+        "title": {
+          "en": "Beta",
+          "zh": "Beta"
+        }
+      }
+    }
+  },
+  "plugins": [
+    {
+      "name": "@local/dsh-opencode-cli",
+      "title": {
+        "en": "OpenCode CLI bridge",
+        "zh": "OpenCode CLI bridge"
+      },
+      "description": {
+        "en": "Connect OpenCode CLI to DSH as a delegation backend: with the per-session switch on, the main model can hand substantive, independently verifiable tasks to persistent OpenCode CLI workers on a separate model or account, with a model picker, automatic context handoff and native DSH background-job status.",
+        "zh": "把 OpenCode CLI 接入 DSH 作为委派后端：会话级开关开启后，主模型可按条件把足够实质、验收标准可独立验证的任务交给独立模型/账号上的持久 worker，支持模型菜单选择、上下文自动交接与 DSH 原生后台任务状态。"
+      },
+      "icon": "icon.svg",
+      "author": "TKMYM",
+      "homepage": "https://github.com/TKMYM/dsh-opencode-cli#readme",
+      "repository": {
+        "url": "https://github.com/TKMYM/dsh-opencode-cli"
+      },
+      "metadata": {
+        "category": "delegation",
+        "labels": [
+          "beta"
+        ],
+        "keywords": [
+          "dsh-plugin",
+          "deepseek-harness",
+          "dsh",
+          "opencode",
+          "opencode-cli",
+          "delegation",
+          "multi-model",
+          "ai-agents"
+        ]
+      },
+      "versions": [
+        {
+          "version": "1.1.0-beta.1",
+          "publishTimestamp": 1798359836,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/TKMYM/dsh-opencode-cli",
+            "commit": "dd8b3124263a5fbef30f2e5d6a3b751a248c45be"
+          },
+          "engines": {
+            "dsh": "^0.3.0-rc.5 || ^0.4.0-rc.1"
+          }
+        }
+      ]
+    }
+  ]
+}
