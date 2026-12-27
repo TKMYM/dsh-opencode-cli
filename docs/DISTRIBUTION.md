@@ -22,7 +22,7 @@
 - 收录规则：[CONTRIBUTING.md](https://github.com/polang233/dsh-plugin-index/blob/main/.github/CONTRIBUTING.md)
 - 它要求：公开源码仓库与明确许可证；`package.json` 声明 `dsh.bundle.patch` 且发布包内含补丁文件；公开发布的 npm 版本 **或** 一个固定到完整 40 位提交 SHA 的 GitHub 来源。你的插件适合走后者。`@local/...` 这个包名在该索引里已有先例（例如 `@local/skill-compiler`），不需要先发 npm。
 
-**提交前**：先完成本仓库当前改动的提交与推送，再运行 `npm run market:pin` 并提交；用 `git rev-parse HEAD`（或 `npm run market:pin` 输出）取包含 README 与 `package.json` 元数据修复的那个提交的完整 SHA，填到下方。历史基线 `b4a5cbba2a51124440c556ad999791aa2f300a6c` 只建议在尚未产生新提交时使用。
+**当前固定提交**：README 与 `package.json` 元数据修复在 `dd8b3124263a5fbef30f2e5d6a3b751a248c45be`，`docs/market/index.json` 也已固定到该提交。提交 dshopen 申请时直接填这个 40 位 SHA；后续发新版本时先运行 `npm run market:pin` 更新索引，再把新 SHA 回复到收录 Issue。
 
 **Issue 填写内容（直接粘贴）**
 
@@ -83,17 +83,16 @@ description:
 
 **发布步骤**
 
-1. 提交并推送本仓库改动。
-2. 运行 `npm run market:pin`：它把 `docs/market/index.json` 的 `commit`、`publishTimestamp`、`version`、`engines.dsh` 更新为当前 `HEAD` 与 `package.json` 的值；再提交并推送这次索引更新。
-3. 打开 GitHub 仓库的 **Settings → Pages**，Source 选 **Deploy from a branch**，Branch 选 `main`、目录选 `/docs`，保存。
-4. 等 Pages 部署完成，确认下面两个地址返回 `200` 且**没有重定向**：
+1. 已完成并推送：索引文件与固定脚本分别在 `dd8b312`、`cd208dd`；`docs/market/index.json` 当前固定到 `dd8b3124263a5fbef30f2e5d6a3b751a248c45be`。后续发版时先运行 `npm run market:pin` 更新 `commit`、`publishTimestamp`、`version`、`engines.dsh`，再提交并推送索引更新。
+2. 打开 GitHub 仓库的 **Settings → Pages**，Source 选 **Deploy from a branch**，Branch 选 `main`、目录选 `/docs`，保存。
+3. 等 Pages 部署完成，确认下面两个地址返回 `200` 且**没有重定向**：
 
    - `https://tkymym.github.io/dsh-opencode-cli/market/index.json`
    - `https://tkymym.github.io/dsh-opencode-cli/market/icon.svg`
 
    可用命令：`curl.exe -sS -o NUL -w "%{http_code} %{redirect_url}" https://tkymym.github.io/dsh-opencode-cli/market/index.json`
 
-5. 在自己或朋友的 DSH 里验证：**插件 → 实验性插件 → 开启「自定义插件索引」→ 发现 → 添加索引源**，粘贴索引地址；应出现「OpenCode CLI bridge」卡片，来源确认框显示 Git 仓库与固定提交，安装后启用并刷新会话。
+4. 在自己或朋友的 DSH 里验证：**插件 → 实验性插件 → 开启「自定义插件索引」→ 发现 → 添加索引源**，粘贴索引地址；应出现「OpenCode CLI bridge」卡片，来源确认框显示 Git 仓库与固定提交，安装后启用并刷新会话。
 
 说明：本机实测当前网络访问 `raw.githubusercontent.com` 会被重置连接；GitHub Pages 上其他项目的索引可正常访问，因此这里选 GitHub Pages 而不是 raw 链接。若目标用户所在网络访问 `*.github.io` 也不稳定，可把 `docs/market/` 两个文件原样放到他们能访问的 HTTPS 静态主机/对象存储（不能重定向，图标得是绝对 HTTPS 或 base64 内嵌；索引里目前是相对路径 `icon.svg`，需与索引同目录托管）。DSH 只校验格式，不验证索引声明；用户需要在确认框里核对来源。
 
@@ -108,7 +107,7 @@ description:
 dsh-plugin deepseek-harness dsh dsh-plugins opencode opencode-cli cordis ai-agents task-delegation multi-model
 ```
 
-- README、`repository` / `homepage` / `bugs` / `keywords` 包元数据与投稿清单已在本次工作区改动中补齐；确认后提交并推送。
+- README、`repository` / `homepage` / `bugs` / `keywords` 包元数据与投稿清单已补齐并推送（`dd8b312`、`cd208dd`）。
 - 提高转化率的补充项（可选）：真实界面截图或 10 秒 GIF、一个简短的使用示例（装好后在 DSH 会话里怎么开启开关/选模型/触发委派）、GitHub Release（`v1.1.0-beta.1`，附件可用 `npm pack` 生成的 tarball）。插件索引不认 Release 附件作为安装来源，Release 只方便手动下载。
 - 如果仓库还没有设置，建议顺手开启 Secret scanning、Dependabot 与 Issues。
 
@@ -155,9 +154,9 @@ DSH 主模型负责拆解任务、写清约束和验收标准、复核结果；O
 
 ## 7. 行动清单
 
-- [ ] 审阅并提交本次工作区改动（README、`package.json` 元数据、`docs/market/`、`scripts/sync-market.mjs`、本文件）。
-- [ ] 运行 `npm test` 与 `npm pack --dry-run`；推送。
-- [ ] 运行 `npm run market:pin`，提交并推送索引固定更新。
+- [x] README、`package.json` 元数据、`docs/market/`、`scripts/sync-market.mjs` 与本文件已提交并推送（`dd8b312`、`cd208dd`）。
+- [x] 已运行 `npm test`、`npm pack --dry-run`，DSH 索引校验器返回 format 1 有效。
+- [x] 已运行 `npm run market:pin`，索引已固定到 `dd8b312` 并推送。
 - [ ] 设置仓库 Topics；启用 GitHub Pages（`main` / `/docs`）；用 curl 与 DSH「发现」双重验证。
 - [ ] 用第 1 节文案提交 dshopen.org 收录申请（附固定提交 SHA；如有真实截图更好）。
 - [ ] 向 awesome-dsh-plugin 提 PR（第 2 节 YAML）。
