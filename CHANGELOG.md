@@ -2,6 +2,12 @@
 
 ## 未发布修订
 
+### 明确内存状态、重启边界与手工清理说明（Issue #1）
+
+- `/opencode doctor` 的 Worker 行限定为「同一 Host 生命周期内」复用会话，并新增两项提示：状态持久性（重启/重载/Agent 销毁后丢失 lane→session、上下文计数与待交接摘要，同一 lane 下次调用新建 archived 会话，旧会话留在 OpenCode 且不被插件引用或自动删除）与手工清理（`opencode session delete <sessionID>` 删除确认不再需要的会话及子会话；OpenCode 2.6.7 的 `opencode session list` 未说明可列出 archived 会话，插件不提供孤儿发现/批量清理入口）。
+- 中英文 README 把「重新开启后保留 worker 映射」限定为同一 Host 生命周期内，并把「内存状态」扩为「内存状态与重启边界」，明确孤儿 archived 会话、DSH job 历史、手工清理方式及限制；`docs/DETAIL.md` 同步记录该语义，并注明跨重启持久化只是待评估 enhancement、尚未实现。
+- 本次仅修订文档与诊断输出，不改变运行时状态模型、worker 复用、上下文轮换/交接与终态行为；`test/host.test.mjs` 补充 doctor 新提示断言。
+
 ### DSH 0.4.0-rc.1 多版本兼容、运行时能力探测与发布前修复
 
 - `engines.dsh` 由仅 0.3 扩为 `^0.3.0-rc.5 || ^0.4.0-rc.1`：0.3/0.4 两条已验证契约线都加载，未来 0.4.x 自动落入，0.5.0 起仍由 DSH 装载器拒绝，升级验证后再放宽；不删除或绕过不兼容告警。

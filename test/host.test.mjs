@@ -641,6 +641,10 @@ assert.match(result.text, /CLI：opencode ✓ opencode-stub-9\.9\.9/)
 assert.match(result.text, /模型发现：已关闭/)
 assert.match(result.text, /超时：不限时/)
 assert.match(result.text, /Worker：.*400000 tokens.*handoff/)
+assert.match(result.text, /Worker：同一 Host 生命周期内按 Agent \+ lane \+ cwd \+ model/)
+assert.match(result.text, /状态持久性：.*live Host 内存.*Host 重启.*archived 会话.*不再引用也不会自动删除/)
+assert.match(result.text, /手工清理：.*opencode session delete <sessionID>.*同时删除子会话/)
+assert.match(result.text, /opencode session list.*未说明能列出 archived 会话.*不提供孤儿会话发现或批量清理入口/)
 assert.deepEqual(host.delays, [5000], 'doctor version probe has its own bounded timeout')
 host.delays.length = 0
 

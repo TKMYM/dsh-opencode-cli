@@ -23,7 +23,7 @@
 
 ## 输入栏控件与斜杠命令
 
-- `OpenCode 开` / `OpenCode 关`：主按钮，只控制当前会话的 `opencode_run` 与 `delegate_to_opencode`。关闭后两项立即从该 Agent 的可见工具集消失；guard、`opencode_run.execute` 与 external provider `start()` 会再次校验开关并拦截新调用，同时中止该 Agent 已启动的 CLI 进程与仍在同 lane FIFO 排队的调用。worker→session 映射仍保留，重新开启后同 lane 可继续使用（若旧调用被中止时已拿到 session id）。其他 Agent 不受影响。
+- `OpenCode 开` / `OpenCode 关`：主按钮，只控制当前会话的 `opencode_run` 与 `delegate_to_opencode`。关闭后两项立即从该 Agent 的可见工具集消失；guard、`opencode_run.execute` 与 external provider `start()` 会再次校验开关并拦截新调用，同时中止该 Agent 已启动的 CLI 进程与仍在同 lane FIFO 排队的调用。worker→session 映射仍保留，同一 Host 生命周期内重新开启后同 lane 可继续使用（若旧调用被中止时已拿到 session id；跨重启/Agent 销毁不保留，见下文内存状态）。其他 Agent 不受影响。
 - 右侧 `▾`：打开次级菜单。顶部是同一开关；主视图只列出当前会话已勾选显示的 CLI 模型，单选并显示名称与 id。选择只改变 OpenCode CLI 的模型，不改变当前 DSH 主模型。
 - **两级模型选择**：主视图右上“显示设置 N/M”进入显示集合管理页；该页列出完整模型目录，可逐项勾选/取消、显示全部可用、恢复默认显示，再点“← 返回模型选择”回到单选项。正在调用的模型被锁定并标为“当前调用”，要隐藏它必须先切到别的已显示模型。`/opencode model` 同样只接受当前显示且可用的模型。显示集合与当前模型不改变可用性探测结果；不可用模型不能新加入显示或调用。
 - 菜单/按钮状态从 Host 按会话恢复：切换会话或刷新页面不会串状态。点击主按钮、菜单内开关、选模型或改变显示集合会通过 DSH 已有的人工命令通道记录 `command/run`、`command/done`；纯读取状态用 `commands.list`，不写会话日志。
@@ -99,13 +99,13 @@ DSH 的 `engines.dsh` 是加载前契约闸门，正确做法是保留它并维�
 
 仍可改进：
 - Client 与 Host 之间是通过人工命令 descriptor 回传状态，`definitionId` 被当作插件私有的隐藏数据字段。这是当前 DSH 版本不提供第三方动态 Remote 命名空间下的务实桥；它依赖 `commands.list` 返回 definitionId 与 module-loader 形态，升级 DSH 时要重点回归。若未来 DSH 提供受支持的动态 Remote，应迁移到类型化 RPC。
-- 开关、模型、显示集合与 worker 状态仅保存在 live Host 内存：DSH 重启/Agent 销毁后回到默认开启、默认模型与配置默认显示集合，并丢失 lane→session 映射、contextTokens、待交接摘要与队列。OpenCode 后台服务中已经创建的 archived sessions 不会随之删除。这是有意的会话级语义，不是持久化偏好。DSH job 记录也是进程内状态，终态任务保留给用户查看，Host 重启后清空。
+- 开关、模型、显示集合与 worker 状态仅保存在 live Host 内存：DSH 重启/插件重载/Agent 销毁后回到默认开启、默认模型与配置默认显示集合，并丢失 lane→session 映射、contextTokens、待交接摘要与队列。同一 lane 在重启后的下一次调用会新建 archived 会话，不会续接旧会话；OpenCode 后台服务中此前创建的 archived sessions 仍然存在，但不再被插件引用，也不会自动删除，当前没有孤儿会话发现或批量清理入口。OpenCode 2.6.7 可用 `opencode session delete <sessionID>` 手工删除确认不再需要的会话（包含子会话）；该版本 `opencode session list` 的帮助未说明能列出 archived 会话，不能据此枚举全部孤儿。这是有意的会话级、进程内语义，跨重启持久化列为待评估的 enhancement，尚未实现。DSH job 记录也是进程内状态，终态任务保留给用户查看，Host 重启后清空。
 - UI 文案目前中文写死（按钮/菜单），未接 `ctx.locale` 做完整多语言；英文 metadata 已更新。
 - 没有 DSH `Config` schema 校验；配置值在代码中做类型/范围归一化，模型可用性通过启动探测校验，非法模型 id 在执行 `/opencode model` 或 CLI 时被拒绝。启动探测会使插件激活最多等待一个 `discoveryTimeoutMs`；如目标机 CLI 启动很慢，可调小该值或设 `discoverModels:false`。
 - 真实 CLI 的模型可用性、认证、费用、网络由目标机 OpenCode 决定；插件解析 JSON 文本/会话/用量并透传结果。若 CLI 输出格式变化导致解析不到 sessionID/usage，会退回原始文本且该次无法推进上下文计数；输出被截断且没有最终 usage 时会保守标记轮换。
 - 委派路由策略是主模型遵循的默认行为规则，不是 Host 强制调度：开关开启只是允许按条件直接委派，不要求外派；插件不做语义审计，也不能在 Host 层限制外派次数或判断任务是否“足够实质且可验证”。模型若不遵循，可在对话中重申；长期可在 persona/preset 中加入更高优先级规则，或用评测数据衡量外派率与总成本。开启期间指引会占用少量主模型输入 token；每次外派与并行都会增加总 OpenCode token/请求量，是否净省取决于任务规模、回传长度与两边模型价差。
 - 上下文用量按 `step_finish.tokens` 的 `input + cache.read + cache.write + output + reasoning` 近似估算，不是厂商精确计费；全局 `400000` 面向 ≥100 万窗口的目录模型，随包 `rotateAtTokensByModel` 以示例环境 `/api/model` 元数据为 10 个小窗口模型设置约40%预算。模型新增/换账号/窗口变化后需核对覆盖表，未知小窗口模型会回退到全局值。轮换是延迟到该 lane 下一次任务才生成交接；若该 lane 不再使用则不会多花摘要调用。
-- 自动模型交接本身失败、超时、被取消或返回空文本时：取消不产生新 worker；非取消失败用最近最多 4 轮、每轮提示/结果各有界截断的机械摘要兜底，可能丢失更早细节。旧 OpenCode session 不自动删除，长期使用需在 OpenCode 侧管理存储；插件重启后不会恢复旧 lane 映射。
+- 自动模型交接本身失败、超时、被取消或返回空文本时：取消不产生新 worker；非取消失败用最近最多 4 轮、每轮提示/结果各有界截断的机械摘要兜底，可能丢失更早细节。旧 OpenCode session 不自动删除，长期使用需在 OpenCode 侧管理存储；插件重启后不会恢复旧 lane 映射，具体边界与手工清理方式见上文「内存状态与重启边界」。
 - `delegate_to_opencode` 的 lane 来自主模型填写的 `description` 经小写/空白转连字符/截断 64 字符后的值；不同描述即不同 worker，近似但不同的描述不会自动合并。需要稳定复用时描述应保持一致。
 - `opencode_run` 的并发安全声明允许 DSH 并行调度；插件保证同 lane 的任务串行、不同 lane 的任务可并行，但不提供文件锁、工作树隔离或冲突合并。并行任务必须互不依赖；并发修改同一仓库/文件可能互相覆盖，应只读分流或使用独立目录/工作树。
 - 这是本地 `private` bundle（`1.1.0-beta.1`，MIT 许可）供 zip/目录分发；若要发布到 npm，还需使用发布者自己拥有的包作用域与 registry 配置，本包保留 `@local` 名称以免破坏本机安装。

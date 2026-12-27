@@ -912,7 +912,9 @@ export async function apply(ctx, rawConfig = {}) {
     }
     lines.push(`- 超时：${configuredTimeout === 0 ? '不限时（timeoutMs=0，不创建定时器）' : `${configuredTimeout}ms（显式超时）`}；输出保留上限 ${maxOutputBytes} 字节`)
     const overrides = Object.keys(rotateAtTokensByModel).length
-    lines.push(`- Worker：按 Agent + lane + cwd + model 复用 OpenCode 会话；上下文预算 ${rotateAtTokens} tokens${overrides > 0 ? `（另有 ${overrides} 个按模型覆盖）` : ''}，达到后在下一任务前自动交接并新开 session（handoff 超时 ${handoffTimeoutMs}ms，摘要上限 ${MAX_HANDOFF_CHARS} 字符）`)
+    lines.push(`- Worker：同一 Host 生命周期内按 Agent + lane + cwd + model 复用 OpenCode 会话；上下文预算 ${rotateAtTokens} tokens${overrides > 0 ? `（另有 ${overrides} 个按模型覆盖）` : ''}，达到后在下一任务前自动交接并新开 session（handoff 超时 ${handoffTimeoutMs}ms，摘要上限 ${MAX_HANDOFF_CHARS} 字符）`)
+    lines.push('- 状态持久性：开关、模型、显示集合、lane→session 映射、上下文计数与待交接摘要仅存于 live Host 内存；Host 重启、插件重载或 Agent 销毁后回到配置初值，同一 lane 后续调用会新建 archived 会话，旧 archived 会话留在 OpenCode 中，插件不再引用也不会自动删除。')
+    lines.push('- 手工清理：确认不再需要的 OpenCode 会话可用 opencode session delete <sessionID> 删除（会同时删除子会话）；OpenCode 2.6.7 的 opencode session list 帮助未说明能列出 archived 会话，插件也不提供孤儿会话发现或批量清理入口。')
     lines.push('- 认证、模型权限与计费由本机 OpenCode 配置管理；本插件不保存凭据。')
     return lines.join('\n')
   }
