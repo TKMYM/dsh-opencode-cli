@@ -118,6 +118,35 @@ window.__ModuleLoader__.load({
       return commands
     }
 
+    // 每个会话的弹出菜单界面状态保存在模块级，Host 描述符更新导致组件重挂载时
+    // 仍能恢复菜单、当前页与滚动位置，不会在勾选模型时直接把菜单关掉。
+    const sessionUi = new Map()
+
+    function readSessionUi(sessionId) {
+      const saved = sessionId ? sessionUi.get(sessionId) : undefined
+      return {
+        menuOpen: Boolean(saved && saved.menuOpen),
+        settingsOpen: Boolean(saved && saved.settingsOpen),
+        menuStyle: saved && saved.menuStyle ? saved.menuStyle : {},
+        scrollTop: saved && Number.isFinite(saved.scrollTop) ? saved.scrollTop : 0,
+      }
+    }
+
+    function writeSessionUi(sessionId, ui) {
+      if (!sessionId) return
+      sessionUi.set(sessionId, {
+        menuOpen: Boolean(ui.menuOpen),
+        settingsOpen: Boolean(ui.settingsOpen),
+        menuStyle: ui.menuStyle && typeof ui.menuStyle === 'object' ? ui.menuStyle : {},
+        scrollTop: Number.isFinite(ui.scrollTop) && ui.scrollTop > 0 ? ui.scrollTop : 0,
+      })
+      while (sessionUi.size > 100) {
+        const oldest = sessionUi.keys().next().value
+        if (oldest === sessionId || oldest === undefined) break
+        sessionUi.delete(oldest)
+      }
+    }
+
     const pillBase = {
       display: 'inline-flex',
       alignItems: 'center',
@@ -143,6 +172,15 @@ window.__ModuleLoader__.load({
       const epochRef = React.useRef(0)
       const triggerRef = React.useRef(null)
       const menuRef = React.useRef(null)
+      const initialUiRef = React.useRef(null)
+      if (initialUiRef.current === null) initialUiRef.current = readSessionUi(sessionId)
+      const uiRef = React.useRef({
+        sessionId,
+        menuOpen: initialUiRef.current.menuOpen,
+        settingsOpen: initialUiRef.current.settingsOpen,
+        menuStyle: initialUiRef.current.menuStyle,
+        scrollTop: initialUiRef.current.scrollTop,
+      })
 
       const [status, setStatus] = React.useState('loading')
       const [model, setModel] = React.useState(null)
@@ -151,9 +189,34 @@ window.__ModuleLoader__.load({
       const [discovery, setDiscovery] = React.useState(null)
       const [busy, setBusy] = React.useState(null)
       const [error, setError] = React.useState(null)
-      const [menuOpen, setMenuOpen] = React.useState(false)
-      const [settingsOpen, setSettingsOpen] = React.useState(false)
-      const [menuStyle, setMenuStyle] = React.useState({})
+      const [menuOpen, setMenuOpenState] = React.useState(initialUiRef.current.menuOpen)
+      const [settingsOpen, setSettingsOpenState] = React.useState(initialUiRef.current.settingsOpen)
+      const [menuStyle, setMenuStyleState] = React.useState(initialUiRef.current.menuStyle)
+
+      const saveUi = React.useCallback((patch) => {
+        uiRef.current = Object.assign({}, uiRef.current, patch)
+        writeSessionUi(uiRef.current.sessionId, uiRef.current)
+      }, [])
+
+      const setMenuOpen = React.useCallback((value) => {
+        const next = typeof value === 'function' ? value(uiRef.current.menuOpen) : value
+        if (next === uiRef.current.menuOpen) return
+        saveUi({ menuOpen: next })
+        setMenuOpenState(next)
+      }, [saveUi])
+
+      const setSettingsOpen = React.useCallback((value) => {
+        const next = typeof value === 'function' ? value(uiRef.current.settingsOpen) : value
+        if (next === uiRef.current.settingsOpen) return
+        saveUi({ settingsOpen: next })
+        setSettingsOpenState(next)
+      }, [saveUi])
+
+      const setMenuStyle = React.useCallback((value) => {
+        const next = typeof value === 'function' ? value(uiRef.current.menuStyle) : value
+        saveUi({ menuStyle: next })
+        setMenuStyleState(next)
+      }, [saveUi])
 
       const applyPayload = React.useCallback((payload) => {
         setStatus(payload.enabled ? 'on' : 'off')
@@ -166,11 +229,24 @@ window.__ModuleLoader__.load({
 
       const load = React.useCallback(() => {
         const epoch = ++epochRef.current
+        const previousSession = uiRef.current.sessionId
+        if (previousSession !== sessionId) {
+          if (previousSession) saveUi({ menuOpen: false, settingsOpen: false, scrollTop: 0 })
+          uiRef.current = {
+            sessionId,
+            menuOpen: false,
+            settingsOpen: false,
+            menuStyle: {},
+            scrollTop: 0,
+          }
+          setMenuOpenState(false)
+          setSettingsOpenState(false)
+          setMenuStyleState({})
+          writeSessionUi(sessionId, uiRef.current)
+        }
         setStatus('loading')
         setBusy(null)
         setError(null)
-        setMenuOpen(false)
-        setSettingsOpen(false)
         if (!sessionId) return
         Promise.resolve().then(() => readState(requireCommands(getCommands), sessionId)).then((payload) => {
           if (epochRef.current !== epoch) return
@@ -180,7 +256,7 @@ window.__ModuleLoader__.load({
           setStatus('error')
           setError(errorMessage(failure))
         })
-      }, [getCommands, sessionId, applyPayload])
+      }, [getCommands, sessionId, saveUi, applyPayload])
 
       React.useEffect(() => {
         load()
@@ -192,16 +268,19 @@ window.__ModuleLoader__.load({
       React.useEffect(() => {
         const dialog = menuRef.current
         if (!dialog) return
-        if (menuOpen && !dialog.open) {
-          try {
-            dialog.show()
-            dialog.focus({ preventScroll: true })
-          } catch (_) { /* jsdom / unsupported show() */ }
+        if (menuOpen) {
+          if (!dialog.open) {
+            try {
+              dialog.show()
+              dialog.focus({ preventScroll: true })
+            } catch (_) { /* jsdom / unsupported show() */ }
+          }
+          try { dialog.scrollTop = uiRef.current.scrollTop || 0 } catch (_) { /* 忽略滚动恢复失败 */ }
         } else if (!menuOpen && dialog.open) {
           dialog.close()
           try { triggerRef.current?.focus({ preventScroll: true }) } catch (_) { /* ignore focus restoration */ }
         }
-      }, [menuOpen])
+      }, [menuOpen, settingsOpen])
 
       React.useEffect(() => {
         if (!menuOpen) return undefined
@@ -350,9 +429,10 @@ window.__ModuleLoader__.load({
 
       const openSettings = React.useCallback(() => {
         if (!sessionId || status === 'loading' || status === 'error' || error !== null || busy) return
+        saveUi({ scrollTop: 0 })
         setError(null)
         setSettingsOpen(true)
-      }, [sessionId, status, error, busy])
+      }, [sessionId, status, error, busy, saveUi])
 
       const showAllModels = React.useCallback(() => changeVisibility('/opencode visible all'), [changeVisibility])
       const resetVisibleModels = React.useCallback(() => changeVisibility('/opencode visible default'), [changeVisibility])
@@ -371,9 +451,10 @@ window.__ModuleLoader__.load({
           width: width + 'px',
           maxHeight: Math.max(160, rect.top - 24) + 'px',
         })
+        saveUi({ scrollTop: 0 })
         setSettingsOpen(false)
         setMenuOpen((open) => !open)
-      }, [sessionId, status, error, busy])
+      }, [sessionId, status, error, busy, saveUi])
 
       const enabled = status === 'on'
       const loading = status === 'loading'
@@ -580,7 +661,7 @@ window.__ModuleLoader__.load({
             key: 'back',
             'data-opencode-settings-back': '',
             disabled: busy !== null,
-            onClick: () => { setError(null); setSettingsOpen(false) },
+            onClick: () => { saveUi({ scrollTop: 0 }); setError(null); setSettingsOpen(false) },
             style: Object.assign({}, smallButton.style, { cursor: busy !== null ? 'default' : 'pointer', fontWeight: 600 }),
           }), '← 返回模型选择'),
           React.createElement('span', { key: 'count', style: { fontSize: '11px', color: COLORS.secondary } }, '已显示 ' + visible.length + ' / ' + models.length)
@@ -711,6 +792,10 @@ window.__ModuleLoader__.load({
         'data-opencode-menu': '',
         'aria-label': 'OpenCode CLI 设置',
         onCancel: (event) => { event.preventDefault(); setMenuOpen(false) },
+        onScroll: (event) => {
+          const top = event && event.currentTarget ? Number(event.currentTarget.scrollTop) || 0 : 0
+          saveUi({ scrollTop: top })
+        },
         style: Object.assign({
           margin: 0,
           padding: '13px 14px 12px',

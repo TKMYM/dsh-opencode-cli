@@ -4,7 +4,7 @@
 
 **把本机 OpenCode CLI 接入 DeepSeek Harness（DSH），作为独立模型与账号上的委派执行后端。**
 
-`v1.1.0-beta.2` · `engines.dsh: ^0.3.0-rc.5 || ^0.4.0-rc.1` · MIT · 纯 ESM，零运行时依赖
+`v1.1.0-beta.3` · `engines.dsh: ^0.3.0-rc.5 || ^0.4.0-rc.1` · MIT · 纯 ESM，零运行时依赖
 
 ---
 
@@ -21,7 +21,7 @@ OpenCode CLI bridge 把本机 OpenCode CLI 作为 DSH 主模型可按条件委�
   - `opencode_run`：面向需要前台结果的任务。参数为 `lane`、`prompt` 和可选的 `timeoutMs`，不允许工具调用方覆盖模型。
   - `delegate_to_opencode`：注册给 DSH subagent 管理器的 external one-shot provider，用于后台异步委派与回传。它的 `lane` 来自规范化后的 `description`，与前台入口共用开关、worker 池、任务表和终态。
 - **按条件委派的路由策略**：开关开启只表示允许在满足条件时直接委派，不要求外派。工具描述与 DSH tool guidance 告知主模型：仅当任务足够实质（撰写任务书、等待与复核的开销值得）且交付物与验收标准可独立验证时直接委派；短问题、纯判断类、需要主模型自身判断或用户明确要求主模型处理的任务留在主模型。只有多个互不依赖且各有独立交付物的合格工作才并行，每个使用不同 lane；单个 lane 也是正常选择。worker 返回后由主模型核验关键结论、改动与测试，再整合答复；失败时先读终态诊断，按是否可能通过重试或调整范围解决来决定重试或直接接手。该策略是注入模型上下文的规则，不做 Host 层语义审计，也不是调度强制。
-- **模型发现与两级选择**：插件激活时以有界时间运行 `opencode models`，收集模型 id 并标记显式配置项是否可用；不会发送 prompt 或产生模型调用。显式配置的 `models` 构成初始显示集合；`includeDiscovered:true` 时其余本机模型加入完整目录，但需在 `▾ → 显示设置` 中勾选才会出现在单选列表。可逐项勾选、显示全部可用或恢复默认显示；正在调用的模型锁定保留，必须先切到别的模型才能隐藏。本机不可用的模型不能新加入显示或被选择。当前调用模型不可用时，界面给出警告，`/opencode doctor` 报告明细。**发现失败不再静默退化**：菜单会显示失败原因与“重试模型发现”按钮，后台按 2s、5s 间隔做两次有限重试；也可运行 `/opencode refresh` 手动刷新目录与可用性。刷新会追加新模型且不重复，从本机列表消失的模型保留在目录中并标记为不可用。模型选择只改变 OpenCode CLI，不改变 DSH 主模型。
+- **模型发现与两级选择**：插件激活时以有界时间运行 `opencode models`，收集模型 id 并标记显式配置项是否可用；不会发送 prompt 或产生模型调用。显式配置的 `models` 构成初始显示集合；`includeDiscovered:true` 时其余本机模型加入完整目录，但需在 `▾ → 显示设置` 中勾选才会出现在单选列表。可逐项勾选、显示全部可用或恢复默认显示；正在调用的模型锁定保留，必须先切到别的模型才能隐藏。本机不可用的模型不能新加入显示或被选择。当前调用模型不可用时，界面给出警告，`/opencode doctor` 报告明细。**发现失败不再静默退化**：菜单会显示失败原因与“重试模型发现”按钮，后台按 2s、5s 间隔做两次有限重试；也可运行 `/opencode refresh` 手动刷新目录与可用性。刷新会追加新模型且不重复，从本机列表消失的模型保留在目录中并标记为不可用。在显示设置中逐项勾选或取消模型时，复选框以 ✓ 显示勾选状态，菜单保持打开并保留当前页与滚动位置，可连续多选；主列表仍以单选圆点选择当前调用模型。模型选择只改变 OpenCode CLI，不改变 DSH 主模型。
 - **按 lane 持久复用的 worker**：`WorkerPool` 以 Agent + `lane` + `cwd` + `model` 作为 worker 键。同一键的后续调用复用同一个 OpenCode 会话；每次 `opencode run` 进程仍会在单次调用后退出，持久的是 OpenCode 后台服务里的会话上下文。该映射只在同一 Host 生命周期内有效，重启与 Agent 销毁后的行为见「内存状态与重启边界」。新建会话以 `--title` 与 `--archived` 创建，避免进入常规会话列表；续接时传 `--session <id>`。`lane` 会规范化为小写、空白转连字符、最长 64 字符的稳定标识。
 - **同 lane 串行、跨 lane 并行**：同一 worker 的调用按 FIFO 串行，后一次调用等前一次结算后才开始；不同 lane 可同时运行。`opencode_run` 声明为并发安全，由 DSH 并行调度，插件在 worker 层保证同 lane 不重叠。`cwd` 为空时使用当前 Agent 会话的工作目录，相对路径按该目录解析。
 - **上下文预算与自动交接**：从 OpenCode JSON 事件最后一个 `step_finish.tokens` 近似计算上下文用量：`input + cache.read + cache.write + output + reasoning`。达到 `rotateAtTokens`（或 `rotateAtTokensByModel` 中该模型的覆盖值）后标记待轮换；同一 lane 的下一次任务先让旧 worker 生成简短交接摘要，摘要完成后再关闭旧会话上下文并新建 archived 会话，把摘要注入新会话的首个任务。自动摘要受 `handoffTimeoutMs` 约束；失败、超时或返回空文本时，使用最近最多 4 轮任务与结果生成有界机械摘要兜底。旧会话保留在 OpenCode 中，不自动删除。
@@ -150,10 +150,11 @@ npm test
 node test/host.test.mjs
 node test/process-timeout.test.mjs
 node test/client.test.mjs
+node test/client-ui.test.mjs
 npm pack --dry-run
 ```
 
-测试覆盖状态隔离与模型路由、开关拦截与取消、持久 lane 与 FIFO、上下文预算与交接兜底、DSH job 登记/终态、超时与真实子进程终止、空输出/非零退出/信号/启动失败、Client 键名兼容等。CI 在 Ubuntu 与 Windows 上运行语法检查、全部测试与打包检查。
+测试覆盖状态隔离与模型路由、开关拦截与取消、持久 lane 与 FIFO、上下文预算与交接兜底、DSH job 登记/终态、超时与真实子进程终止、空输出/非零退出/信号/启动失败、Client 键名兼容，以及显示设置勾选后的菜单保持、重挂载恢复与会话隔离。CI 在 Ubuntu 与 Windows 上运行语法检查、全部测试与打包检查。
 
 - 详细架构、配置语义与验证记录：[docs/DETAIL.md](docs/DETAIL.md)
 - 版本变更：[CHANGELOG.md](CHANGELOG.md)
@@ -179,7 +180,7 @@ The plugin adds a per-session switch, an in-composer model picker, persistent Op
   - `opencode_run` is the foreground tool for tasks that need a result. Its parameters are `lane`, `prompt`, and optional `timeoutMs`; tool callers cannot override the selected model.
   - `delegate_to_opencode` is an external one-shot provider registered with the DSH subagent manager for asynchronous background work and delivery. Its lane is derived from the normalized `description`; it shares the switch, worker pool, task table, and terminal object with the foreground tool.
 - **Conditional delegation policy.** Enabling the switch grants permission to delegate when the task qualifies; it does not require delegation. Tool descriptions and DSH tool guidance tell the main model to delegate directly only for substantive tasks where the briefing, waiting, and review cost is worthwhile and the deliverables and acceptance criteria are independently verifiable. Short questions, judgment calls, tasks that require the main model's own assessment, and tasks where the user asked the main model to handle them stay in the main model. Only genuinely independent qualifying work is parallelized, each on its own lane; a single lane is normal. After a worker returns, the main model verifies key claims, changes, and tests before integrating them, and after a failure reads the terminal diagnostic before deciding whether a retry or scope change is likely to help. This is guidance injected into model context, not Host-enforced routing or semantic auditing.
-- **Model discovery and two-level selection.** Activation runs `opencode models` within a bounded timeout to collect model IDs and mark whether explicitly configured models are available; it sends no prompt and makes no model call. Explicit `models` form the initial visible set. With `includeDiscovered:true`, other local models enter the full catalog but remain hidden until checked in `▾ → 显示设置`. Users can toggle individual models, show all available models, or restore defaults. The active model is locked into the visible set until another model is selected. Unavailable models cannot be newly shown or selected. If the active model is unavailable, the UI warns and `/opencode doctor` reports details. **Discovery failure is no longer silent:** the menu shows the error and a retry button, while the Host performs two bounded background retries after 2s and 5s; `/opencode refresh` reruns discovery on demand. Refreshing appends new models without duplicates and keeps models that disappeared from the local CLI, marked unavailable. Model selection changes only the OpenCode CLI model, never the DSH main model.
+- **Model discovery and two-level selection.** Activation runs `opencode models` within a bounded timeout to collect model IDs and mark whether explicitly configured models are available; it sends no prompt and makes no model call. Explicit `models` form the initial visible set. With `includeDiscovered:true`, other local models enter the full catalog but remain hidden until checked in `▾ → 显示设置`. Users can toggle individual models, show all available models, or restore defaults. The active model is locked into the visible set until another model is selected. Unavailable models cannot be newly shown or selected. If the active model is unavailable, the UI warns and `/opencode doctor` reports details. **Discovery failure is no longer silent:** the menu shows the error and a retry button, while the Host performs two bounded background retries after 2s and 5s; `/opencode refresh` reruns discovery on demand. Refreshing appends new models without duplicates and keeps models that disappeared from the local CLI, marked unavailable. Toggling choices in visibility settings shows a ✓ checkmark, keeps the menu open, preserves the current page and scroll position, and supports repeated multi-select; the main picker still uses single-select radio dots for the active model. Model selection changes only the OpenCode CLI model, never the DSH main model.
 - **Persistent workers keyed by lane.** `WorkerPool` keys a worker by Agent + `lane` + `cwd` + `model`. Later calls with the same key resume the same OpenCode session. Each `opencode run` process still exits after its single call; persistence lives in the OpenCode background service. The worker mapping is held in Host memory for the current Host lifetime only; see **In-memory state and restart boundary** for restart and Agent-disposal behavior. New sessions use `--title` and `--archived` so they do not pollute the normal session list; resumed calls use `--session <id>`. Lanes are normalized to lowercase, whitespace-to-hyphen slugs of at most 64 characters.
 - **FIFO per lane, parallel across lanes.** Calls on the same worker run serially in FIFO order, and a later call starts only after the previous one settles. Different lanes may run concurrently. `opencode_run` declares concurrency safety and is scheduled in parallel by DSH; the worker layer prevents overlap within a lane. An empty `cwd` uses the current Agent session directory; relative paths resolve against it.
 - **Context budget and automatic handoff.** Context usage is approximated from the last `step_finish.tokens` in the OpenCode JSON stream as `input + cache.read + cache.write + output + reasoning`. Reaching `rotateAtTokens` (or a per-model override in `rotateAtTokensByModel`) marks the worker as rotation-pending. On that lane's next task, the old worker is first asked for a compact handoff summary, then the plugin opens a new archived session with the summary injected into its first task. The handoff call is bounded by `handoffTimeoutMs`; on failure, timeout, or empty text, a bounded mechanical summary built from up to the last four task/result turns is used instead. Old sessions remain in OpenCode and are not deleted automatically.
@@ -308,10 +309,11 @@ npm test
 node test/host.test.mjs
 node test/process-timeout.test.mjs
 node test/client.test.mjs
+node test/client-ui.test.mjs
 npm pack --dry-run
 ```
 
-Tests cover state isolation and model routing, switch blocking and cancellation, persistent lanes and FIFO ordering, context budgets and handoff fallback, DSH job registration and terminal states, timeouts and real subprocess termination, empty output, non-zero exits, signals, spawn failures, and Client key compatibility. CI runs syntax checks, all tests, and package checks on Ubuntu and Windows.
+Tests cover state isolation and model routing, switch blocking and cancellation, persistent lanes and FIFO ordering, context budgets and handoff fallback, DSH job registration and terminal states, timeouts and real subprocess termination, empty output, non-zero exits, signals, spawn failures, Client key compatibility, and menu persistence, scroll restoration, and session isolation after checking a model. CI runs syntax checks, all tests, and package checks on Ubuntu and Windows.
 
 - Architecture, configuration semantics, and validation records: [docs/DETAIL.md](docs/DETAIL.md)
 - Change history: [CHANGELOG.md](CHANGELOG.md)

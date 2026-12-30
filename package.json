@@ -1,6 +1,6 @@
 {
   "name": "@local/dsh-opencode-cli",
-  "version": "1.1.0-beta.2",
+  "version": "1.1.0-beta.3",
   "private": true,
   "type": "module",
   "description": "DSH bridge that lets the main model delegate work to OpenCode CLI workers on a separate model/account when the per-session switch is ON. Delegating directly without asking is permitted only for substantive tasks where briefing, waiting, and review are worth the cost and the deliverable and acceptance criteria are independently verifiable; otherwise the main model handles the task itself, especially short questions and judgment calls, and an explicit request for the main model's own judgment overrides delegation. Parallelize only genuinely independent qualifying work (one lane is fine; no forced fan-out), verify key claims, edits, and tests, and recover proportionally: retry only when useful, otherwise fall back directly. Discover all local models, choose menu visibility and the active model, reuse persistent lanes with per-model context budgets/handoff, and follow real delegations and failures in DSH Background Jobs.",
@@ -26,7 +26,7 @@
   ],
   "engines": { "dsh": "^0.3.0-rc.5 || ^0.4.0-rc.1" },
   "scripts": {
-    "test": "node --test test/host.test.mjs test/process-timeout.test.mjs test/client.test.mjs",
+    "test": "node --test test/host.test.mjs test/process-timeout.test.mjs test/client.test.mjs test/client-ui.test.mjs",
     "market:pin": "node scripts/sync-market.mjs"
   },
   "exports": {

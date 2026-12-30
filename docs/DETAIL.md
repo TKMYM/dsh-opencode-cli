@@ -80,7 +80,7 @@
 1. 目标机需要兼容的 DSH：`engines.dsh` 为 `^0.3.0-rc.5 || ^0.4.0-rc.1`，覆盖已验证的 0.3/0.4 API 契约线及其未来补丁/预发布；0.5.0 起由装载器拒绝，需完成升级核对后再显式放宽。Client 只静态注入稳定的 `slots`、`remote`，在调用时解析 `remote:commands` / `remote.commands`。不保证跨不兼容版本 API 不变，升级 DSH 后应重跑验收。
 2. 目标机安装 OpenCode CLI，并确保 **DSH Host 进程** 能运行 `opencode --version`（GUI 启动的 PATH 可能不同于交互终端）。也可把 `command` 改为 CLI 绝对路径。
 3. 在目标机完成 OpenCode 自己的登录/provider 配置（`opencode models` 能看到所选模型、`opencode run --model ...` 能调用）。持久 worker 依赖 OpenCode `2.6.7` 验证过的参数与行为：`run --format json` 输出 `sessionID`、`text`、`step_finish.tokens`；`--session <ses...>` 续接后台服务中的会话；不带 `--session` 时用 `--title` + `--archived` 创建归档新会话。旧版或改动了 JSON 事件格式的 CLI 需要重新适配。本包不携带账号/API key；`opencode-go` 的可用性来自目标机的 OpenCode 配置，不是插件自带。
-4. 把插件目录复制或下载到目标机：`git clone <仓库地址>`、下载仓库源码 ZIP，或使用 GitHub Release 中的 `npm pack` 产物（形如 `local-dsh-opencode-cli-1.1.0-beta.2.tgz`）。仓库根目录或解压后的目录本身就是插件包，目录名不要求是 `bundle-opencode`。在 DSH 的插件页 **Add plugin / 添加插件** 选该本地目录（或由 DSH 的管理器把本地包链接进目标 profile）。不要复制本机的 DSH profile 或 `node_modules` junction；它们是机器相关安装状态，由 DSH 安装插件时生成。
+4. 把插件目录复制或下载到目标机：`git clone <仓库地址>`、下载仓库源码 ZIP，或使用 GitHub Release 中的 `npm pack` 产物（形如 `local-dsh-opencode-cli-1.1.0-beta.3.tgz`）。仓库根目录或解压后的目录本身就是插件包，目录名不要求是 `bundle-opencode`。在 DSH 的插件页 **Add plugin / 添加插件** 选该本地目录（或由 DSH 的管理器把本地包链接进目标 profile）。不要复制本机的 DSH profile 或 `node_modules` junction；它们是机器相关安装状态，由 DSH 安装插件时生成。
 5. 启用 `@local/dsh-opencode-cli`，新建/刷新会话。即使 CLI 尚未配置好，UI 仍应出现（Host 不强制 CLI 在线）；首次调用若找不到命令/模型会返回可操作错误。
 6. Windows 上已实测 DSH `0.3.0-rc.5` 与 `0.4.0-rc.1`；Host 只使用 Node 标准能力与 DSH 服务，理论上 Linux/macOS 同版 DSH 也可用，但 Linux/macOS 尚未实机验证。不同电脑的可用模型列表可能不同：先运行 `opencode models`，若默认的 `opencode-go` 模型在目标机不可用，按输出修改 `cordis.patch.yml` 的 `model` / `models`；随包 `includeDiscovered:true` 会把该机全部模型加入目录，在 `▾` →“显示设置”勾选后返回调用，并给窗口小于约100万的模型补充 `rotateAtTokensByModel`；`/opencode doctor` 可核对发现结果与覆盖项数。
 
@@ -108,7 +108,7 @@ DSH 的 `engines.dsh` 是加载前契约闸门，正确做法是保留它并维�
 - 自动模型交接本身失败、超时、被取消或返回空文本时：取消不产生新 worker；非取消失败用最近最多 4 轮、每轮提示/结果各有界截断的机械摘要兜底，可能丢失更早细节。旧 OpenCode session 不自动删除，长期使用需在 OpenCode 侧管理存储；插件重启后不会恢复旧 lane 映射，具体边界与手工清理方式见上文「内存状态与重启边界」。
 - `delegate_to_opencode` 的 lane 来自主模型填写的 `description` 经小写/空白转连字符/截断 64 字符后的值；不同描述即不同 worker，近似但不同的描述不会自动合并。需要稳定复用时描述应保持一致。
 - `opencode_run` 的并发安全声明允许 DSH 并行调度；插件保证同 lane 的任务串行、不同 lane 的任务可并行，但不提供文件锁、工作树隔离或冲突合并。并行任务必须互不依赖；并发修改同一仓库/文件可能互相覆盖，应只读分流或使用独立目录/工作树。
-- 这是本地 `private` bundle（`1.1.0-beta.2`，MIT 许可）供 zip/目录分发；若要发布到 npm，还需使用发布者自己拥有的包作用域与 registry 配置，本包保留 `@local` 名称以免破坏本机安装。
+- 这是本地 `private` bundle（`1.1.0-beta.3`，MIT 许可）供 zip/目录分发；若要发布到 npm，还需使用发布者自己拥有的包作用域与 registry 配置，本包保留 `@local` 名称以免破坏本机安装。
 
 ## 验证记录（2026-12-26 至 2026-12-27）
 
@@ -140,3 +140,9 @@ DSH 的 `engines.dsh` 是加载前契约闸门，正确做法是保留它并维�
 - **Host**：`discoverModels` 重构成可复用的 `discoverModels({ retry, republish })`；失败时记录 `failed` 与错误文本，按 2s、5s 安排两次后台重试（`unref`、单飞 `discoveryFlight`），成功或手动刷新时清理定时器；卸载/重载会中止进行中的探测。新增 `/opencode refresh`，成功后更新可用性并去重追加新模型，重发全局与各 live 非默认 Agent 的命令描述符；从 CLI 消失的模型保留并标记不可用。
 - **Client**：descriptor payload 新增可选发现状态字段，菜单显示“模型发现失败，当前仅加载配置的 N 个模型 + 错误文本 + 重试按钮”；`discoverModels:false` 与 `includeDiscovered:false` 分别显示说明；显示设置页新增“刷新模型”按钮与滚动提示。
 - **验证**：`test/host.test.mjs` 新增发现失败 → 后台重试调度 → 手动刷新成功 → 默认/非默认 Agent descriptor 同步 → 重复刷新不重复 → 消失模型标记不可用的完整回归；`test/client.test.mjs` 断言新状态/重试/刷新入口存在；`npm test` 三个套件通过。面板交互未做真实鼠标点击验收。
+
+## 显示设置勾选保持与重挂载恢复（2026-12-30）
+
+- **问题**：显示设置中的模型行本来就是 `role="checkbox"` 并在勾选时显示 ✓，但勾选/取消会改变 Host 的 `/opencode` descriptor；DSH Client 随之重挂载输入栏组件，`menuOpen`、`settingsOpen`、`menuStyle` 等组件本地状态被重置，表现为点一下复选框整个菜单就退出，无法连续多选。
+- **修复**：`client.js` 增加按 `sessionId` 索引的模块级 `sessionUi` 状态，保存 `menuOpen`、`settingsOpen`、`menuStyle` 与弹窗 `scrollTop`。组件重新挂载时从该会话状态恢复；同一会话的 `load()` 不再把菜单置为关闭。真正切换会话时关闭并写回旧会话状态，新会话从关闭状态开始，不会串状态。弹窗滚动时记录 `scrollTop`，设置页进入/返回时重置为 0。显示设置行保持 `role="checkbox"` 与 ✓ 勾选显示，点击整行即可勾选/取消；主调用模型列表仍是单选圆点。
+- **验证**：新增 `test/client-ui.test.mjs`，用最小 Hooks 运行时真实调用组件函数、执行 effect 与重渲染：打开菜单 → 进入显示设置 → 记录滚动位置 132 → 勾选第二个模型 → 卸载并按同一会话重新挂载 → 断言菜单仍打开、仍在显示设置页、滚动位置恢复、第二个模型 `aria-checked=true`；保持挂载继续勾选第三个模型仍不退出；挂载另一会话时菜单保持关闭。`npm test` 四个套件（host、真实子进程、client、client-ui）全部通过。
