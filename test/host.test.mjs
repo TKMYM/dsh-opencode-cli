@@ -997,6 +997,19 @@ assert.deepEqual(decode(discoveredHost.effective(D)).mv, [DSF, KIMI, GLM], 'rese
 await cleanupDiscovered()
 discoveredHost.restore()
 
+// 默认发现超时需覆盖 OpenCode 冷启动（实测约 8.1 秒）。
+const defaultDiscoveryHost = createHost({
+  modelsOutput: 'opencode-go/deepseek-v4.1-flash\n',
+})
+const cleanupDefaultDiscovery = await apply(defaultDiscoveryHost.ctx, {
+  ...config,
+  discoverModels: true,
+  includeDiscovered: true,
+})
+assert.deepEqual(defaultDiscoveryHost.delays, [15000], 'default model-discovery timeout is 15s')
+await cleanupDefaultDiscovery()
+defaultDiscoveryHost.restore()
+
 // --- 发现失败、后台重试调度与手动刷新 ------------------------------------
 const discoverOptions = {
   modelsOutput: 'not a model id\n',

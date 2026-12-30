@@ -20,7 +20,7 @@
         cwd: ''
         # 启动时用本机 `opencode models` 发现全部可用模型并校验显式配置项。
         discoverModels: true
-        discoveryTimeoutMs: 8000
+        discoveryTimeoutMs: 15000
         # true：把本机发现的其它模型也加入可选目录，用户可在次级菜单的“显示设置”中勾选显示。
         # 显示集合按会话保存于 live Host 内存；重启后回到上面显式 models 的四个默认项。
         includeDiscovered: true

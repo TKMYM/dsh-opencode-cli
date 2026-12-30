@@ -302,7 +302,7 @@ const models = [
   { id: 'provider/model-b', label: 'Model B' },
   { id: 'provider/model-c', label: 'Model C' },
 ]
-const hostState = { enabled: true, forceDelegate: false, model: 'provider/model-a', visible: ['provider/model-a'], jobTokens: {} }
+const hostState = { enabled: true, forceDelegate: false, model: 'provider/model-a', visible: ['provider/model-a'], jobTokens: {}, discovery: null }
 const executed = []
 let listCalls = 0
 
@@ -314,10 +314,10 @@ function descriptor() {
     m: hostState.model,
     mv: [...hostState.visible],
     c: models.map(item => [item.id, item.label, 1]),
-    ds: 'ok',
-    dn: models.length,
+    ds: hostState.discovery ? hostState.discovery.state : 'ok',
+    dn: hostState.discovery ? hostState.discovery.count : models.length,
     di: 1,
-    de: null,
+    de: hostState.discovery ? hostState.discovery.error : null,
     ju: hostState.jobTokens,
   }
   return {
@@ -830,5 +830,26 @@ assert.equal(caret.props.style.transition, 'transform 120ms ease', '关闭减少
 caretReduced.unmount()
 assert.equal(harness.reducedMotionListenerCount(), 0)
 
+// 模型列表刷新失败只是一条非阻断提示，不应让用户误以为强制委派失败。
+hostState.enabled = true
+hostState.forceDelegate = false
+hostState.model = 'provider/model-a'
+hostState.visible = ['provider/model-a']
+hostState.discovery = { state: 'failed', count: 0, error: 'opencode models 超时（15000ms）', includeDiscovered: true }
+const discoveryFailed = harness.mount(commands, 'discovery-failure-session')
+await settle(discoveryFailed)
+findOne(discoveryFailed.tree, node => node.props && node.props['data-opencode-menu-trigger'] !== undefined).props.onClick({})
+await settle(discoveryFailed)
+const discoveryNotice = findOne(discoveryFailed.tree, node => node.props && node.props['data-opencode-discovery'] === 'failed')
+assert.match(JSON.stringify(discoveryNotice), /继续使用已配置的 3 个模型；强制委派仍可正常使用/)
+assert.match(JSON.stringify(discoveryNotice), /opencode models 超时（15000ms）/)
+findOne(discoveryFailed.tree, node => node.props && node.props['data-opencode-force-delegate'] !== undefined).props.onClick({})
+await settle(discoveryFailed)
+assert.equal(hostState.forceDelegate, true, '模型发现失败时强制委派仍可切换')
+assert.match(JSON.stringify(findOne(discoveryFailed.tree, node => node.props && node.props['data-opencode-discovery'] === 'failed')), /继续使用已配置的 3 个模型；强制委派仍可正常使用/, '强制委派操作不会把提示误写成开关失败')
+discoveryFailed.unmount()
+hostState.discovery = null
+hostState.forceDelegate = false
+
 harness.detach()
-console.log('客户端界面测试通过：蓝色勾选框可见，强制委派文案为红色且仅在开关开启时显示、切换后保持菜单打开、关闭主开关清除且重新开启默认关闭，勾选模型保持菜单打开，模块重新求值与重挂载后恢复设置页和滚动位置，不同会话互不串状态；背景任务卡片注册被替换插槽、窄栏上下堆叠、显示终端输出/复制/Token 用量构成环形图与用量变化过渡及占位重试，非 opencode 任务不显示图表')
+console.log('客户端界面测试通过：蓝色勾选框可见，强制委派文案为红色且仅在开关开启时显示、切换后保持菜单打开、关闭主开关清除且重新开启默认关闭，勾选模型保持菜单打开，模块重新求值与重挂载后恢复设置页和滚动位置，不同会话互不串状态；背景任务卡片注册被替换插槽、窄栏上下堆叠、显示终端输出/复制/Token 用量构成环形图与用量变化过渡及占位重试，非 opencode 任务不显示图表；模型发现失败提示为不阻断强制委派的非致命提示')

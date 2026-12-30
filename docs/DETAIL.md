@@ -27,7 +27,7 @@
 - 右侧 `▾`：打开次级菜单。顶部是同一开关；主开关开启时下方显示红色“强制委派”开关，关闭主开关会隐藏并清除它。主视图只列出当前会话已勾选显示的 CLI 模型，单选并显示名称与 id。选择只改变 OpenCode CLI 的模型，不改变当前 DSH 主模型。
 - **两级模型选择**：主视图右上“显示设置 N/M”进入显示集合管理页；该页列出完整模型目录，可逐项勾选/取消、显示全部可用、恢复默认显示，再点“← 返回模型选择”回到单选项。正在调用的模型被锁定并标为“当前调用”，要隐藏它必须先切到别的已显示模型。`/opencode model` 同样只接受当前显示且可用的模型。显示集合与当前模型不改变可用性探测结果；不可用模型不能新加入显示或调用。
 - 菜单/按钮状态从 Host 按会话恢复：切换会话或刷新页面不会串状态。点击主按钮、菜单内开关、选模型或改变显示集合会通过 DSH 已有的人工命令通道记录 `command/run`、`command/done`；纯读取状态用 `commands.list`，不写会话日志。
-- 启动时用最多 `discoveryTimeoutMs`（默认 8000ms）执行 `opencode models`，读取模型 id 并校验显式配置项。显式 `models`（以及其中缺失的默认 `model`）组成初始显示集合；`includeDiscovered:true` 时其余本机模型追加到目录但不自动显示，由用户按会话在显示设置勾选。本机目录为 43 项、默认显示 4 项。菜单中本机不存在的模型置灰并标记“本机不可用”，若当前选中模型不可用会显示红色警告；Host 拒绝选择不可用或未显示的模型。探测失败不会阻止插件启用，状态变为 `failed` 并保留错误文本；菜单显示失败原因与“重试模型发现”按钮，Host 在后台按 2s、5s 间隔做两次有限重试（定时器 `unref`，卸载/重载时清理并中止进行中的探测）。`/opencode refresh` 可随时手动重跑 `opencode models`；成功后更新目录与可用性，并重新发布全局默认及每个 live 非默认 Agent 的 `/opencode` descriptor（状态 payload 以 `ds`/`de`/`dn`/`di` 携带发现状态、错误、发现数量与 `includeDiscovered`）。刷新会去重追加新模型；从本机列表消失的模型保留在目录中并标记为不可用。
+- 启动时用最多 `discoveryTimeoutMs`（默认 15000ms）执行 `opencode models`，读取模型 id 并校验显式配置项。显式 `models`（以及其中缺失的默认 `model`）组成初始显示集合；`includeDiscovered:true` 时其余本机模型追加到目录但不自动显示，由用户按会话在显示设置勾选。本机目录为 43 项、默认显示 4 项。菜单中本机不存在的模型置灰并标记“本机不可用”，若当前选中模型不可用会显示红色警告；Host 拒绝选择不可用或未显示的模型。探测失败不会阻止插件启用，状态变为 `failed` 并保留错误文本；菜单显示失败原因与“重试模型发现”按钮，Host 在后台按 2s、5s 间隔做两次有限重试（定时器 `unref`，卸载/重载时清理并中止进行中的探测）。`/opencode refresh` 可随时手动重跑 `opencode models`；成功后更新目录与可用性，并重新发布全局默认及每个 live 非默认 Agent 的 `/opencode` descriptor（状态 payload 以 `ds`/`de`/`dn`/`di` 携带发现状态、错误、发现数量与 `includeDiscovered`）。刷新会去重追加新模型；从本机列表消失的模型保留在目录中并标记为不可用。
 - 斜杠命令：`/opencode [on|off|status|toggle]`、`/opencode force [on|off|toggle|status]`（仅 OpenCode 开启时可开启强制委派；关闭主开关会同时清除）、`/opencode model <id>`、`/opencode model`（列出当前显示模型）、`/opencode show <id>`、`/opencode hide <id>`、`/opencode visible [all|default|reset|<id> …]`、`/opencode shown`、`/opencode refresh`（重新运行模型发现并刷新目录/可用性/界面状态；`discoverModels:false` 时返回错误提示）、`/opencode doctor`（探测 CLI 版本与路径、当前会话模型与强制委派、模型发现数量、目录/显示项数、不可用模型、超时、输出上限、worker 全局/按模型预算与 handoff 超时）。模型不能自行改开关、强制委派、显示集合或活动模型；`opencode_run` 的 `model` 参数只允许当前会话可见且可用的模型，并且不修改活动模型。
 
 ## 超时策略（重点）
@@ -64,7 +64,7 @@
 - `model`：默认 CLI 调用模型（本机 `opencode-go/deepseek-v4.1-flash`）。
 - `models`：初始显示在调用菜单中的模型，`{id,label}`；也定义默认显示集合。可按目标机器 `opencode models` 的输出增删；id 必须能被该机 CLI 与其账号使用。未列出时默认仅有 `model`。
 - `discoverModels`：默认 `true`。启动时调用本机 `opencode models` 标出配置项可用性并收集全部模型 id；不会发送模型 prompt。启动探测失败后按 2s、5s 做两次后台重试；`/opencode refresh` 清除待执行重试并立即重新探测。
-- `discoveryTimeoutMs`：启动探测上限，默认 8000，范围 500–20000；只约束这个短探测，不是模型调用超时。
+- `discoveryTimeoutMs`：启动探测上限，默认 15000，范围 500–20000；只约束这个短探测，不是模型调用超时。
 - `includeDiscovered`：代码默认 `false`（目录只保留显式 `models`）；随包配置为 `true`，把本机发现但未列出的模型追加到目录，供“显示设置”勾选。它们不改变初始显示集合，只有用户勾选后才进入调用主列表；显式配置项即使本机不可用仍留在默认显示集合并置灰警告，用户可在显示设置中取消。
 - `timeoutMs`：默认 0 不限时；显式正数才限时。
 - `rotateAtTokens`：每个 worker 的上下文预算，默认 `400000` tokens。CLI JSON 的最后一个 step-finish 用量达到或超过预算时标记 `rotationPending`；同 lane 下一次调用先让旧 worker 生成模型交接摘要，失败/超时/空文本则使用最近最多 4 轮的有界机械摘要，然后 `generation+1`、清空 sessionId/contextTokens、新任务以 `--archived` 开全新 session 并首条注入摘要。旧 session 保留在 OpenCode 中，不自动删除。本机 OpenCode 模型目录确认四个配置模型上下文窗口为 1,000,000–1,048,576 tokens；`400000` 约占最小窗口 40%，给当前任务、工具往返和输出留下 60 万 tokens。调高会减少交接次数但增加 OpenCode 侧长上下文 token 消耗；小上下文模型应下调。
@@ -80,7 +80,7 @@
 1. 目标机需要兼容的 DSH：`engines.dsh` 为 `^0.3.0-rc.5 || ^0.4.0-rc.2`，覆盖已验证的 0.3/0.4 API 契约线及其未来补丁/预发布；0.5.0 起由装载器拒绝，需完成升级核对后再显式放宽。Client 只静态注入稳定的 `slots`、`remote`，在调用时解析 `remote:commands` / `remote.commands`。不保证跨不兼容版本 API 不变，升级 DSH 后应重跑验收。
 2. 目标机安装 OpenCode CLI，并确保 **DSH Host 进程** 能运行 `opencode --version`（GUI 启动的 PATH 可能不同于交互终端）。也可把 `command` 改为 CLI 绝对路径。
 3. 在目标机完成 OpenCode 自己的登录/provider 配置（`opencode models` 能看到所选模型、`opencode run --model ...` 能调用）。持久 worker 依赖 OpenCode `2.6.7` 验证过的参数与行为：`run --format json` 输出 `sessionID`、`text`、`step_finish.tokens`；`--session <ses...>` 续接后台服务中的会话；不带 `--session` 时用 `--title` + `--archived` 创建归档新会话。旧版或改动了 JSON 事件格式的 CLI 需要重新适配。本包不携带账号/API key；`opencode-go` 的可用性来自目标机的 OpenCode 配置，不是插件自带。
-4. 把插件目录复制或下载到目标机：`git clone <仓库地址>`、下载仓库源码 ZIP，或使用 GitHub Release 中的 `npm pack` 产物（形如 `local-dsh-opencode-cli-1.1.0-beta.26.12.30-13.tgz`）。仓库根目录或解压后的目录本身就是插件包，目录名不要求是 `bundle-opencode`。在 DSH 的插件页 **Add plugin / 添加插件** 选该本地目录（或由 DSH 的管理器把本地包链接进目标 profile）。不要复制本机的 DSH profile 或 `node_modules` junction；它们是机器相关安装状态，由 DSH 安装插件时生成。
+4. 把插件目录复制或下载到目标机：`git clone <仓库地址>`、下载仓库源码 ZIP，或使用 GitHub Release 中的 `npm pack` 产物（形如 `local-dsh-opencode-cli-1.1.0-beta.26.12.31-1.tgz`）。仓库根目录或解压后的目录本身就是插件包，目录名不要求是 `bundle-opencode`。在 DSH 的插件页 **Add plugin / 添加插件** 选该本地目录（或由 DSH 的管理器把本地包链接进目标 profile）。不要复制本机的 DSH profile 或 `node_modules` junction；它们是机器相关安装状态，由 DSH 安装插件时生成。
 5. 启用 `@local/dsh-opencode-cli`，新建/刷新会话。即使 CLI 尚未配置好，UI 仍应出现（Host 不强制 CLI 在线）；首次调用若找不到命令/模型会返回可操作错误。
 6. Windows 上已实测 DSH `0.3.0-rc.5` 与 `0.4.0-rc.2`；Host 只使用 Node 标准能力与 DSH 服务，理论上 Linux/macOS 同版 DSH 也可用，但 Linux/macOS 尚未实机验证。不同电脑的可用模型列表可能不同：先运行 `opencode models`，若默认的 `opencode-go` 模型在目标机不可用，按输出修改 `cordis.patch.yml` 的 `model` / `models`；随包 `includeDiscovered:true` 会把该机全部模型加入目录，在 `▾` →“显示设置”勾选后返回调用，并给窗口小于约100万的模型补充 `rotateAtTokensByModel`；`/opencode doctor` 可核对发现结果与覆盖项数。
 
@@ -95,7 +95,7 @@ DSH 的 `engines.dsh` 是加载前契约闸门，正确做法是保留它并维�
 
 ## 版本号规则（2026-12-30 起）
 
-- 主前缀保留 `v1.1.0-beta`，后缀改为 `<YY>.<MM>.<DD>-<N>`，当前为 `v1.1.0-beta.26.12.30-13`。`package.json` 使用不带 `v` 的合法 SemVer 字符串 `1.1.0-beta.26.12.30-13`；`YY.MM.DD` 取运行脚本机器的本地自然日，月份、日期、序号按两位/两位/十进制表示，日期的月和日补足两位。
+- 主前缀保留 `v1.1.0-beta`，后缀改为 `<YY>.<MM>.<DD>-<N>`，当前为 `v1.1.0-beta.26.12.31-1`。`package.json` 使用不带 `v` 的合法 SemVer 字符串 `1.1.0-beta.26.12.31-1`；`YY.MM.DD` 取运行脚本机器的本地自然日，月份、日期、序号按两位/两位/十进制表示，日期的月和日补足两位。
 - `N` 是当天第几轮修改：一轮用户反馈对应的完整修改或一次发版计 1，不按改动文件数、工具调用数或 Git 提交数计。同日下一轮为 `N+1`；日期变为下一天时重置为 `1`，与 DSH 会话是否相同无关。示例：2026-12-12 第 6 次修改为 `1.1.0-beta.26.12.12-6`，2026-12-13 第一次修改为 `1.1.0-beta.26.12.13-1`；跨月、跨年同理。
 - 下一版本号由 `scripts/version.mjs` 的 `nextDatedBetaVersion(currentVersion, now)` 计算，对应命令 `npm run version:next`。它从当前 `package.json` 版本解析主前缀与上次日期：日期等于今天则序号 +1，否则用今天日期并从 1 开始。脚本只打印结果，不写文件；旧式 `1.1.0-beta.4` 会报格式不匹配，需人工首次迁移。
 - 版本更新时同步 `package.json`、README 顶部徽标与版本规则、`CHANGELOG.md` 新条目、本文档和 `docs/DISTRIBUTION.md` 的当前版本引用；历史 CHANGELOG 不改。提交并推送发布提交后再运行 `npm run market:pin` 更新 `docs/market/index.json` 的固定提交、版本与时间。`test/version.test.mjs` 锁定同日递增、跨日归零、跨月跨年、闰年、非法输入拒绝和包/README/CLI 同步。
@@ -134,7 +134,7 @@ DSH 的 `engines.dsh` 是加载前契约闸门，正确做法是保留它并维�
 - 自动模型交接本身失败、超时、被取消或返回空文本时：取消不产生新 worker；非取消失败用最近最多 4 轮、每轮提示/结果各有界截断的机械摘要兜底，可能丢失更早细节。旧 OpenCode session 不自动删除，长期使用需在 OpenCode 侧管理存储；插件重启后不会恢复旧 lane 映射，具体边界与手工清理方式见上文「内存状态与重启边界」。
 - `delegate_to_opencode` 的 lane 来自主模型填写的 `description` 经小写/空白转连字符/截断 64 字符后的值；不同描述即不同 worker，近似但不同的描述不会自动合并。需要稳定复用时描述应保持一致。
 - `opencode_run` 的并发安全声明允许 DSH 并行调度；插件保证同 lane 的任务串行、不同 lane 的任务可并行，但不提供文件锁、工作树隔离或冲突合并。并行任务必须互不依赖；并发修改同一仓库/文件可能互相覆盖，应只读分流或使用独立目录/工作树。
-- 这是本地 `private` bundle（`1.1.0-beta.26.12.30-13`，MIT 许可）供 zip/目录分发；若要发布到 npm，还需使用发布者自己拥有的包作用域与 registry 配置，本包保留 `@local` 名称以免破坏本机安装。
+- 这是本地 `private` bundle（`1.1.0-beta.26.12.31-1`，MIT 许可）供 zip/目录分发；若要发布到 npm，还需使用发布者自己拥有的包作用域与 registry 配置，本包保留 `@local` 名称以免破坏本机安装。
 
 ## 验证记录（2026-12-26 至 2026-12-27）
 
@@ -230,3 +230,10 @@ DSH 的 `engines.dsh` 是加载前契约闸门，正确做法是保留它并维�
 - **真实窗口发现**：在运行中的 DSH Desktop 里并行委派 `motion`、`telemetry`、`ux-review` 三条 lane，并追加 `ring-smoke` 冒烟任务；Session 面板「后台任务」列出了 5 条 `kind:'opencode'` 任务且可展开自定义卡片，但 DSH Session 面板实际约 300px 宽，原先“终端输出 + 固定 142px 右列”会把任务标题与输出挤成每行数个字符。现改为全宽上下堆叠：输出在上，Token 区在下；有数据时圆环与总值/图例并排并在更窄时自动换行，空数据时显示全宽占位。`test/client-ui.test.mjs` 增加卡片 `flexDirection:column`、Token 区 100% 宽与详情区换行断言。
 - **当前进程边界与重载后复验**：桌面 Renderer 会加载更新后的 `client.js`，但正在运行的 Host 插件实例仍可能是旧代码；历史 job 不会凭空出现 `ju`，卡片按设计显示“暂无 Token 明细”。`/opencode doctor` 新增 Token 遥测行（缓存条数、最近 jobId、总 Token 与步数），便于确认当前 Host 是否带新映射。随后通过官方插件管理器短暂停用并重新启用 `include:opencode-cli` 完成重载，新的多模型工具定义即时生效；以 `deepseek-v4.1-flash-fast` 运行 `ring-live`，在真实窗口展开任务卡片，实测圆环从扫入中间态过渡到完整 7,132 Token 五色圆环（输入 5.1K、输出 111、推理 118、缓存读 1.8K、缓存写 0），截图保存为 `docs/assets/token-ring-entering.png` 与 `docs/assets/token-ring-settled.png`。
 - **验证**：`npm test` 五套件通过；`node --check` 与 `git diff --check` 通过；真实桌面窗口已确认 6 条委派记录、窄栏卡片输出、无数据占位与真实 Token 圆环动画及完整图例；深/浅主题、200% 缩放与系统级减少动态效果仍留作后续人工回归。
+
+## 模型发现冷启动超时修复（2026-12-31，版本 `26.12.31-1`）
+
+- **现场**：点击“强制委派”后菜单显示“模型发现失败，当前仅加载配置的 4 个模型。opencode models 超时（8000ms）”。强制委派命令实际成功；客户端切换后重新读取 `/opencode` 描述符并用 `applyPayload` 刷新整个菜单，因此显示了 Host 已记录的模型发现失败。
+- **根因**：首次冷启动执行 `opencode models` 实测约 8103ms，刚好超过旧默认 8000ms；随后热调用约 125ms。发现超时只影响本机模型目录探测，不是强制委派或任务超时。
+- **修复**：默认 `discoveryTimeoutMs` 提升到 15000ms（范围仍为 500–20000ms，`cordis.patch.yml` 随包配置同步），并在失败提示中明确“继续使用已配置模型；强制委派仍可正常使用”。如果仍超时，可点击“重试模型发现”或运行 `/opencode refresh`。
+- **验证**：Host 测试断言默认发现超时为 15000ms；Client UI 断言发现失败提示不阻断强制委派且能正常切换；`npm test` 五套件通过。通过插件管理器重载 `include:opencode-cli` 后，在真实菜单中完成强制委派开启再关闭的验证，无发现失败告警，最终恢复为关闭状态。

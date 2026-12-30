@@ -4,7 +4,7 @@
 
 **把本机 OpenCode CLI 接入 DeepSeek Harness（DSH），作为独立模型与账号上的委派执行后端。**
 
-`v1.1.0-beta.26.12.30-13` · `DSH 0.4.0-rc.2` · `engines.dsh: ^0.3.0-rc.5 || ^0.4.0-rc.2` · MIT · 纯 ESM，零运行时依赖
+`v1.1.0-beta.26.12.31-1` · `DSH 0.4.0-rc.2` · `engines.dsh: ^0.3.0-rc.5 || ^0.4.0-rc.2` · MIT · 纯 ESM，零运行时依赖
 
 ---
 
@@ -134,7 +134,7 @@ OpenCode CLI bridge 把本机 OpenCode CLI 作为 DSH 主模型可按条件委�
 | `models` | 4 个 `{ id, label }` 项 | 初始显示集合与菜单标签；随包示例为 `deepseek-v4.1-flash`、`deepseek-v4.1-flash-fast`、`kimi-k3.1-pro`、`glm-5.4`（均为 `opencode-go/…`） |
 | `cwd` | `''` | 传给 CLI 的工作目录；为空使用当前 Agent 会话目录，相对路径按该目录解析 |
 | `discoverModels` | `true` | 激活时运行 `opencode models` 发现目录并校验显式模型可用性；失败时后台有限重试（2s、5s），`/opencode refresh` 可随时手动刷新 |
-| `discoveryTimeoutMs` | `8000` | 启动探测上限，范围 500–20000 ms；不约束普通任务 |
+| `discoveryTimeoutMs` | `15000` | 启动探测上限，范围 500–20000 ms；不约束普通任务 |
 | `includeDiscovered` | 代码 `false`；随包 `true` | 将本机发现但未显式配置的模型加入完整目录，初始不显示，需用户勾选 |
 | `timeoutMs` | `0` | 普通任务超时；`0` 不创建计时器，正数才限时，技术上限 `2147483647` ms |
 | `rotateAtTokens` | `400000` | 未按模型覆盖时，每个 worker 的上下文预算 |
@@ -312,7 +312,7 @@ The repository ships a DSH plugin-index format 1 document at `docs/market/index.
 | `models` | Four `{ id, label }` entries | Initial visible set and menu labels; bundled examples are the `opencode-go/` models `deepseek-v4.1-flash`, `deepseek-v4.1-flash-fast`, `kimi-k3.1-pro`, and `glm-5.4` |
 | `cwd` | `''` | Working directory passed to the CLI; empty uses the current Agent session directory, and relative paths resolve from it |
 | `discoverModels` | `true` | Run `opencode models` on activation to populate the catalog and validate explicit models; bounded background retries after 2s and 5s, with on-demand `/opencode refresh` |
-| `discoveryTimeoutMs` | `8000` | Startup probe timeout, 500–20000 ms; does not bound ordinary tasks |
+| `discoveryTimeoutMs` | `15000` | Startup probe timeout, 500–20000 ms; does not bound ordinary tasks |
 | `includeDiscovered` | Code `false`; bundled `true` | Add locally discovered, non-explicit models to the catalog without showing them until checked |
 | `timeoutMs` | `0` | Ordinary task timeout; `0` creates no timer, positive values enable a deadline up to the `2147483647` ms technical ceiling |
 | `rotateAtTokens` | `400000` | Per-worker context budget when no model override applies |

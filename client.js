@@ -1255,7 +1255,7 @@ window.__ModuleLoader__.load({
           key: 'discovery', role: 'alert', 'data-opencode-discovery': 'failed',
           style: Object.assign({}, noticeBoxStyle, { background: 'color-mix(in srgb, ' + COLORS.error + ' 9%, transparent)', color: COLORS.error }),
         },
-          React.createElement('div', null, '模型发现失败，当前仅加载配置的 ' + models.length + ' 个模型。' + (discovery.error ? discovery.error : '')),
+          React.createElement('div', null, '模型列表刷新失败，继续使用已配置的 ' + models.length + ' 个模型；强制委派仍可正常使用。' + (discovery.error ? '（' + discovery.error + '）' : '')),
           React.createElement('div', { style: { display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginTop: '6px' } },
             React.createElement('button', Object.assign({}, smallButton, {
               key: 'retry-discovery',
