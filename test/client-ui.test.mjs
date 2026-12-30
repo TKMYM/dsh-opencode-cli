@@ -140,6 +140,7 @@ function createHarness() {
   }
 
   let definition
+  let plugin
   const windowObject = {
     __ModuleLoader__: { load(value) { definition = value } },
     innerWidth: 1280,
@@ -148,12 +149,16 @@ function createHarness() {
     removeEventListener() {},
   }
   const documentObject = { addEventListener() {}, removeEventListener() {} }
-  // 用独立函数作用域加载客户端源码，并提供浏览器侧的最小全局对象。
-  new Function('window', 'document', 'atob', 'TextDecoder', source)(windowObject, documentObject, atob, TextDecoder)
-  const plugin = definition.factory((name) => {
-    if (name === 'react') return React
-    throw new Error('unexpected require: ' + name)
-  })
+  function loadModule() {
+    definition = undefined
+    // 用独立函数作用域加载客户端源码，并提供浏览器侧的最小全局对象。
+    new Function('window', 'document', 'atob', 'TextDecoder', source)(windowObject, documentObject, atob, TextDecoder)
+    plugin = definition.factory((name) => {
+      if (name === 'react') return React
+      throw new Error('unexpected require: ' + name)
+    })
+  }
+  loadModule()
 
   function mount(commands, sessionId) {
     let registered
@@ -172,7 +177,7 @@ function createHarness() {
     return runtime
   }
 
-  return { mount, detach() { active = null } }
+  return { mount, reloadModule() { loadModule() }, detach() { active = null } }
 }
 
 async function settle(runtime, rounds = 4) {
@@ -260,19 +265,26 @@ findOne(first.tree, node => node.props && node.props['data-opencode-settings'] !
 await settle(first)
 let checkboxes = findAll(first.tree, node => node.props && node.props['data-opencode-visible-model'] !== undefined)
 assert.equal(checkboxes.length, 3, '显示设置列出完整目录')
-assert.equal(checkboxes.find(node => node.props['data-opencode-visible-model'] === 'provider/model-a').props['aria-checked'], true)
-assert.equal(checkboxes.find(node => node.props['data-opencode-visible-model'] === 'provider/model-b').props['aria-checked'], false)
+const modelARow = checkboxes.find(node => node.props['data-opencode-visible-model'] === 'provider/model-a')
+const modelBRow = checkboxes.find(node => node.props['data-opencode-visible-model'] === 'provider/model-b')
+assert.equal(modelARow.props['aria-checked'], true)
+assert.equal(modelBRow.props['aria-checked'], false)
+assert.equal(findAll(modelARow, node => node.props && node.props['data-opencode-checkbox'] !== undefined)[0].props.style.background, '#2563eb', '已勾选的复选框使用固定的蓝色背景')
+assert.equal(findAll(modelARow, node => node.props && node.props['data-opencode-checkmark'] !== undefined).length, 1, '已勾选的复选框渲染可见的 SVG 勾号')
+assert.equal(findAll(modelARow, node => node.type === 'path')[0].props.stroke, '#ffffff', '白色勾号在蓝底上保持对比度')
+assert.equal(findAll(modelBRow, node => node.props && node.props['data-opencode-checkmark'] !== undefined).length, 0, '未勾选的复选框不显示勾号')
 assert.equal(findAll(first.tree, node => node.props && node.props['data-opencode-settings-back'] !== undefined).length, 1, '处于显示设置视图')
 
 dialog.dom.scrollTop = 132
 dialog.props.onScroll({ currentTarget: dialog.dom })
 
-// 模拟 Host 描述符更新触发的组件卸载与重新挂载：菜单、设置页与滚动位置都应保留。
+// 模拟 Host 描述符更新触发的组件卸载、客户端模块重新求值与重新挂载：菜单、设置页与滚动位置都应保留。
 findOne(first.tree, node => node.props && node.props['data-opencode-visible-model'] === 'provider/model-b').props.onClick({})
 first.unmount()
 await new Promise(resolve => setTimeout(resolve, 0))
 assert.deepEqual(hostState.visible, ['provider/model-a', 'provider/model-b'], '勾选操作确实提交给 Host')
 
+harness.reloadModule()
 const second = harness.mount(commands, 'session-ui-test')
 await settle(second)
 dialog = findOne(second.tree, node => node.type === 'dialog')
@@ -283,6 +295,8 @@ assert.equal(checkboxes.length, 3, '重挂载后仍在显示设置视图')
 assert.equal(checkboxes.find(node => node.props['data-opencode-visible-model'] === 'provider/model-a').props['aria-checked'], true)
 assert.equal(checkboxes.find(node => node.props['data-opencode-visible-model'] === 'provider/model-b').props['aria-checked'], true, '勾选的模型显示打勾')
 assert.equal(checkboxes.find(node => node.props['data-opencode-visible-model'] === 'provider/model-c').props['aria-checked'], false)
+const checkedB = checkboxes.find(node => node.props['data-opencode-visible-model'] === 'provider/model-b')
+assert.equal(findAll(checkedB, node => node.props && node.props['data-opencode-checkmark'] !== undefined).length, 1, '重新求值后已勾选模型仍渲染勾号')
 
 // 保持挂载时继续勾选其他模型，菜单不退出，可以连续多选。
 findOne(second.tree, node => node.props && node.props['data-opencode-visible-model'] === 'provider/model-c').props.onClick({})
@@ -301,4 +315,4 @@ assert.equal(dialog.dom.open, false, '新会话不继承其他会话的菜单打
 second.unmount()
 third.unmount()
 harness.detach()
-console.log('客户端界面测试通过：勾选模型保持菜单打开，重挂载后恢复设置页与滚动位置，不同会话互不串状态')
+console.log('客户端界面测试通过：蓝色勾选框可见，勾选模型保持菜单打开，模块重新求值与重挂载后恢复设置页和滚动位置，不同会话互不串状态')

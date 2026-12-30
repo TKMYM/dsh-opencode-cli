@@ -118,12 +118,27 @@ window.__ModuleLoader__.load({
       return commands
     }
 
-    // 每个会话的弹出菜单界面状态保存在模块级，Host 描述符更新导致组件重挂载时
-    // 仍能恢复菜单、当前页与滚动位置，不会在勾选模型时直接把菜单关掉。
-    const sessionUi = new Map()
+    // 每个会话的弹出菜单界面状态挂在 window 上：Host 描述符更新若导致组件重挂载
+    // 甚至客户端模块重新求值，仍能恢复菜单、当前页与滚动位置，不会在勾选模型时
+    // 直接把菜单关掉。页面真正刷新后 window 重新创建，状态自然回到关闭。
+    const UI_STATE_KEY = '__dsh_opencode_cli_ui_state__'
+
+    function uiStateStore() {
+      let store = window[UI_STATE_KEY]
+      if (!(store instanceof Map)) {
+        store = new Map()
+        try {
+          Object.defineProperty(window, UI_STATE_KEY, { value: store, configurable: true })
+        } catch (_) {
+          window[UI_STATE_KEY] = store
+        }
+      }
+      return store
+    }
 
     function readSessionUi(sessionId) {
-      const saved = sessionId ? sessionUi.get(sessionId) : undefined
+      const store = uiStateStore()
+      const saved = sessionId ? store.get(sessionId) : undefined
       return {
         menuOpen: Boolean(saved && saved.menuOpen),
         settingsOpen: Boolean(saved && saved.settingsOpen),
@@ -134,16 +149,17 @@ window.__ModuleLoader__.load({
 
     function writeSessionUi(sessionId, ui) {
       if (!sessionId) return
-      sessionUi.set(sessionId, {
+      const store = uiStateStore()
+      store.set(sessionId, {
         menuOpen: Boolean(ui.menuOpen),
         settingsOpen: Boolean(ui.settingsOpen),
         menuStyle: ui.menuStyle && typeof ui.menuStyle === 'object' ? ui.menuStyle : {},
         scrollTop: Number.isFinite(ui.scrollTop) && ui.scrollTop > 0 ? ui.scrollTop : 0,
       })
-      while (sessionUi.size > 100) {
-        const oldest = sessionUi.keys().next().value
+      while (store.size > 100) {
+        const oldest = store.keys().next().value
         if (oldest === sessionId || oldest === undefined) break
-        sessionUi.delete(oldest)
+        store.delete(oldest)
       }
     }
 
@@ -726,14 +742,26 @@ window.__ModuleLoader__.load({
             },
             React.createElement('span', {
               'aria-hidden': 'true',
+              'data-opencode-checkbox': '',
               style: {
                 width: '16px', height: '16px', flex: 'none', boxSizing: 'border-box',
                 borderRadius: '5px', display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-                border: '1.5px solid ' + (shown ? COLORS.brand : COLORS.border),
-                background: shown ? COLORS.brand : 'transparent',
-                color: '#ffffff', fontSize: '11px', fontWeight: 700, lineHeight: 1,
+                border: '1.5px solid ' + (shown ? '#2563eb' : COLORS.border),
+                background: shown ? '#2563eb' : 'transparent',
+                color: '#ffffff',
               },
-            }, shown ? '✓' : null),
+            }, shown
+              ? React.createElement('svg', {
+                  'data-opencode-checkmark': '',
+                  'aria-hidden': 'true',
+                  width: '11', height: '11', viewBox: '0 0 12 12',
+                  style: { display: 'block', flex: 'none' },
+                }, React.createElement('path', {
+                  d: 'M2.2 6.2 L4.8 8.8 L9.8 3.2',
+                  fill: 'none', stroke: '#ffffff', strokeWidth: '1.9',
+                  strokeLinecap: 'round', strokeLinejoin: 'round',
+                }))
+              : null),
             React.createElement('span', { style: { minWidth: 0, display: 'flex', flexDirection: 'column', gap: '2px' } },
               React.createElement('span', { style: { fontSize: '12.5px', lineHeight: '17px', fontWeight: active ? 600 : 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, option.label,
                 active ? React.createElement('span', { style: { marginLeft: '6px', fontSize: '10.5px', fontWeight: 600, color: COLORS.brand } }, '当前调用') : null,
