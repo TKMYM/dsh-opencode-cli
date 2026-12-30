@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.1.0-beta.26.12.30-13 — 2026-12-30
+
+### 更新 DSH 0.4.0-rc.2 兼容声明与市场收录信息
+
+- **DSH 版本**：`engines.dsh` 调整为 `^0.3.0-rc.5 || ^0.4.0-rc.2`；README 顶部、安装要求、Contract range、Verified scope、`docs/DETAIL.md` 当前契约说明与 `docs/RELEASE.md` 同步到当前实测的 DSH Desktop `0.4.0-rc.2`，历史 `0.4.0-rc.1` 验证记录保留在变更日志与测试记录中。
+- **主页介绍**：README 中英文顶部新增“近期新特性 / Recent highlights”，简要概括多模型按任务路由、红色强制委派、实时 Token 粗圆环与减少动态效果、Host 可靠性修复。
+- **市场收录**：dshopen.org 当前收录的仍是 `1.1.0-beta.1`（`dd8b312`）；本次发布后在原收录 Issue #1353 回复新版本、交付提交、DSH 0.4.0-rc.2 实测情况与截图，等待维护者更新索引中的固定提交；仓库自建 `docs/market/index.json` 重新固定到本次发布提交。
+- **验证**：`npm test` 五套件通过；本机 DSH Desktop `0.4.0-rc.2` 上已完成真实多 lane 委派、后台任务列表、卡片展开以及 7,132 Token 圆环动画目视验证。
+
 ## 1.1.0-beta.26.12.30-12 — 2026-12-30
 
 ### 真实窗口验收：窄栏卡片适配与 Token 遥测诊断

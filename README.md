@@ -4,7 +4,7 @@
 
 **把本机 OpenCode CLI 接入 DeepSeek Harness（DSH），作为独立模型与账号上的委派执行后端。**
 
-`v1.1.0-beta.26.12.30-12` · `engines.dsh: ^0.3.0-rc.5 || ^0.4.0-rc.1` · MIT · 纯 ESM，零运行时依赖
+`v1.1.0-beta.26.12.30-13` · `engines.dsh: ^0.3.0-rc.5 || ^0.4.0-rc.2` · MIT · 纯 ESM，零运行时依赖
 
 ---
 
@@ -82,7 +82,7 @@ OpenCode CLI bridge 把本机 OpenCode CLI 作为 DSH 主模型可按条件委�
 
 #### 多版本兼容设计
 
-- **契约范围**：`engines.dsh` 声明 `^0.3.0-rc.5 || ^0.4.0-rc.1`，覆盖已验证的 0.3 与 0.4 契约线及其后续补丁/预发布；下一个破坏性版本先被 DSH 装载器拒绝，完成适配与验证后再显式放宽。
+- **契约范围**：`engines.dsh` 声明 `^0.3.0-rc.5 || ^0.4.0-rc.2`，覆盖已验证的 0.3 与 0.4 契约线及其后续补丁/预发布；下一个破坏性版本先被 DSH 装载器拒绝，完成适配与验证后再显式放宽。
 - **Host 能力探测**：激活前 `missingHostCapabilities(ctx)` 核对实际调用的 `tools`、`commands`、`subprocess`、`subagents`、`jobs`、`workingDirectory` 方法；缺失时直接报告缺哪项能力，不把版本判断散入业务逻辑。
 - **Client 双重键名解析**：只静态注入 `slots` 与 `remote`，命令服务在调用时解析冒号键、点号键与回退路径，兼容 0.3/0.4 命名并容忍延迟就绪。
 - **升级门禁**：每次升级 DSH 后核对升级指南，运行全部测试、`npm pack --dry-run`、隔离 profile 重载与真实委派冒烟；通过后才放宽版本范围。
@@ -101,7 +101,7 @@ OpenCode CLI bridge 把本机 OpenCode CLI 作为 DSH 主模型可按条件委�
 
 **前置条件**
 
-1. DSH 版本满足 `^0.3.0-rc.5 || ^0.4.0-rc.1`。
+1. DSH 版本满足 `^0.3.0-rc.5 || ^0.4.0-rc.2`。
 2. 安装 OpenCode CLI（已实测 `2.6.7`），确保 **DSH Host 进程的 PATH** 能解析 `opencode --version`；GUI 启动的 PATH 可能不同于交互终端，必要时把 `command` 配置成绝对路径。
 3. 在 OpenCode 侧完成 provider 登录与配置，使 `opencode models` 能列出目标模型，`opencode run --model <id>` 可正常调用。插件不携带 OpenCode 账号、API key 或额度。
 
@@ -144,7 +144,7 @@ OpenCode CLI bridge 把本机 OpenCode CLI 作为 DSH 主模型可按条件委�
 
 ### 兼容性、验证与已知边界
 
-- **已验证范围**：Windows 上的 DSH Desktop `0.3.0-rc.5` 与 `0.4.0-rc.1`、OpenCode CLI `2.6.7`。Linux、macOS 与其他 DSH/OpenCode 版本尚未实机验证；持久 worker 依赖 OpenCode `2.6.7` 验证过的 `run --format json` 事件、`--session` 续接与 `--archived` 新建会话行为，CLI 事件格式变化时需要重新适配。
+- **已验证范围**：Windows 上的 DSH Desktop `0.3.0-rc.5` 与 `0.4.0-rc.2`、OpenCode CLI `2.6.7`。Linux、macOS 与其他 DSH/OpenCode 版本尚未实机验证；持久 worker 依赖 OpenCode `2.6.7` 验证过的 `run --format json` 事件、`--session` 续接与 `--archived` 新建会话行为，CLI 事件格式变化时需要重新适配。
 - **成本边界**：插件不统计费用、不限制 OpenCode 额度。它主要减少主模型 token 与上下文占用；引入额外执行者、同 lane 长上下文与交接摘要通常会增加总 token 与请求数，不保证总体更便宜。
 - **内存状态与重启边界**：开关、模型、显示集合、lane→session 映射、上下文计数与待交接摘要保存在 live Host 内存，不跨进程持久化。DSH 重启、插件重载或 Agent 销毁后回到默认开启、默认模型与配置的初始显示集合；同一 lane 的下一次调用会新建 archived 会话，不再续接原会话。OpenCode 中此前创建的 archived 会话仍然存在，但插件不再引用，也不会自动删除。DSH job 历史同样属于进程内记录。
   - 当前版本不提供孤儿 archived 会话的发现或批量清理入口。可以用 OpenCode 2.6.7 的 `opencode session delete <sessionID>` 删除已确认不再需要的会话（同时删除子会话）；该版本 `opencode session list` 的帮助只说明列出当前项目的顶层会话，未说明包含 archived 会话，不能依赖它枚举全部孤儿会话。`/opencode doctor` 会提示这一边界。
@@ -260,7 +260,7 @@ DSH 0.4 renders expanded background-job content through keyed slot `conversation
 
 #### Multi-version compatibility
 
-- **Contract range.** `engines.dsh` is `^0.3.0-rc.5 || ^0.4.0-rc.1`: the verified 0.3 and 0.4 contract lines plus their later patch/prerelease releases. A future breaking line is rejected by the DSH loader until explicitly adapted and verified.
+- **Contract range.** `engines.dsh` is `^0.3.0-rc.5 || ^0.4.0-rc.2`: the verified 0.3 and 0.4 contract lines plus their later patch/prerelease releases. A future breaking line is rejected by the DSH loader until explicitly adapted and verified.
 - **Host capability probing.** Before activation, `missingHostCapabilities(ctx)` checks the actual methods used from `tools`, `commands`, `subprocess`, `subagents`, `jobs`, and `workingDirectory`. Missing capabilities are named directly instead of scattering version checks through business logic.
 - **Client dual-key resolution.** Only `slots` and `remote` are statically injected; the commands service resolves colon keys, dot keys, and the fallback path at call time.
 - **Upgrade gate.** Each DSH upgrade requires checking upgrade notes, running the full test suite and `npm pack --dry-run`, reloading in an isolated profile, and smoke-testing a real delegation before widening the declared range.
@@ -279,7 +279,7 @@ DSH 0.4 renders expanded background-job content through keyed slot `conversation
 
 **Prerequisites**
 
-1. A DSH version satisfying `^0.3.0-rc.5 || ^0.4.0-rc.1`.
+1. A DSH version satisfying `^0.3.0-rc.5 || ^0.4.0-rc.2`.
 2. OpenCode CLI installed (verified with `2.6.7`) and resolvable by the **DSH Host process's PATH** as `opencode --version`. A GUI-launched PATH can differ from an interactive shell; set `command` to an absolute path if needed.
 3. OpenCode authentication and provider configuration completed so `opencode models` lists the desired models and `opencode run --model <id>` works. The plugin ships no OpenCode account, API key, or quota.
 
@@ -322,7 +322,7 @@ The repository ships a DSH plugin-index format 1 document at `docs/market/index.
 
 ### Compatibility, validation, and known boundaries
 
-- **Verified scope.** Windows DSH Desktop `0.3.0-rc.5` and `0.4.0-rc.1` with OpenCode CLI `2.6.7`. Linux, macOS, and other versions have not been verified on real machines. Persistent workers depend on the `run --format json` events, `--session` resume behavior, and `--archived` creation behavior verified with OpenCode `2.6.7`; CLI event format changes require re-adaptation.
+- **Verified scope.** Windows DSH Desktop `0.3.0-rc.5` and `0.4.0-rc.2` with OpenCode CLI `2.6.7`. Linux, macOS, and other versions have not been verified on real machines. Persistent workers depend on the `run --format json` events, `--session` resume behavior, and `--archived` creation behavior verified with OpenCode `2.6.7`; CLI event format changes require re-adaptation.
 - **Cost boundary.** The plugin does not measure cost or enforce OpenCode quota. It primarily reduces main-model tokens and context occupancy. Extra executors, long-lived lane context, and handoff summaries usually increase total tokens and requests, so it does not guarantee lower total cost.
 - **In-memory state and restart boundary.** Switch, model, visible set, lane-to-session mapping, context counters, and pending handoff summaries live in Host memory and are not persisted across processes. A DSH restart, plugin reload, or Agent disposal resets them to the enabled default, configured default model, and initial visible set. The next call on the same lane creates a new archived session instead of resuming the previous one. Earlier archived sessions remain in OpenCode, but the plugin no longer references them and never deletes them automatically. DSH job history is also in-process.
   - This version provides no discovery or bulk-cleanup entry point for orphaned archived sessions. OpenCode 2.6.7's `opencode session delete <sessionID>` can delete a session that is confirmed no longer needed, including its child sessions. In that version, `opencode session list` is documented as listing top-level sessions in the current project and is not documented to include archived sessions, so it cannot be relied on to enumerate every orphan. `/opencode doctor` reports this boundary.

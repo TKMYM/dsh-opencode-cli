@@ -1,6 +1,6 @@
 # 分发与曝光清单
 
-核对日期：2026-12-27。依据本机 DSH Desktop `0.4.0-rc.1` 自带的插件市场文档与索引校验器，以及社区索引的实时查询结果。
+核对日期：2026-12-30。依据本机 DSH Desktop `0.4.0-rc.2` 自带的插件市场文档与索引校验器，以及社区索引的实时查询结果。
 
 ## 先说结论
 
@@ -22,7 +22,7 @@
 - 收录规则：[CONTRIBUTING.md](https://github.com/polang233/dsh-plugin-index/blob/main/.github/CONTRIBUTING.md)
 - 它要求：公开源码仓库与明确许可证；`package.json` 声明 `dsh.bundle.patch` 且发布包内含补丁文件；公开发布的 npm 版本 **或** 一个固定到完整 40 位提交 SHA 的 GitHub 来源。你的插件适合走后者。`@local/...` 这个包名在该索引里已有先例（例如 `@local/skill-compiler`），不需要先发 npm。
 
-**当前状态**：当前版本为 `1.1.0-beta.26.12.30-12`；`docs/market/index.json` 仍固定在上一次已推送版本 `1.1.0-beta.4`。版本号从 2026-12-30 起使用 `1.1.0-beta.<YY>.<MM>.<DD>-<N>`：`N` 为当天第几轮修改，同日递增、跨自然日从 1 重新计数（同一个会话窗口跨日也一样）。提交并推送新版本后先运行 `npm run market:pin` 更新索引并提交推送，再把最终版本号与完整提交 SHA 回复到收录 Issue；dshopen.org 收录的固定提交由维护者独立更新，暂未回复更新请求。
+**当前状态**：当前版本为 `1.1.0-beta.26.12.30-13`。dshopen.org 已于 2026-12-28 按 `1.1.0-beta.1`（`dd8b3124263a5fbef30f2e5d6a3b751a248c45be`）收录，维护者尚未同步新版本；仓库自建索引 `docs/market/index.json` 在每次发布后由 `npm run market:pin` 固定到最新发布提交并推送。版本号从 2026-12-30 起使用 `1.1.0-beta.<YY>.<MM>.<DD>-<N>`：`N` 为当天第几轮修改，同日递增、跨自然日从 1 重新计数（同一个会话窗口跨日也一样）。提交并推送新版本后先运行 `npm run market:pin` 更新索引并提交推送，再回到原收录 Issue #1353 附最终版本号、完整提交 SHA 与兼容性信息；dshopen.org 索引中的固定提交由维护者复核后独立更新。
 
 **Issue 填写内容（直接粘贴）**
 
@@ -42,8 +42,8 @@ https://github.com/TKMYM/dsh-opencode-cli
 - 补充信息：
 
 ```text
-- 版本：1.1.0-beta.26.12.30-12；请求按 Git 来源收录，固定提交：<这里填推送后的 40 位 commit SHA>
-- 兼容性：engines.dsh 为 "^0.3.0-rc.5 || ^0.4.0-rc.1"。已实机验证：Windows 上的 DSH Desktop 0.3.0-rc.5 与 0.4.0-rc.1，OpenCode CLI 2.6.7。Linux/macOS 与其他 DSH 版本尚未实机验证。
+- 版本：1.1.0-beta.26.12.30-13；请求按 Git 来源收录，固定提交：<这里填推送后的 40 位 commit SHA>
+- 兼容性：engines.dsh 为 "^0.3.0-rc.5 || ^0.4.0-rc.2"。已实机验证：Windows 上的 DSH Desktop 0.3.0-rc.5 与 0.4.0-rc.2，OpenCode CLI 2.6.7。Linux/macOS 与其他 DSH 版本尚未实机验证。
 - 仓库根目录即插件包：package.json 已声明 dsh.bundle.patch = ./cordis.patch.yml，补丁、入口与产物都在仓库内，无需构建步骤。许可证 MIT，完整 LICENSE 在仓库内。
 - 与已有 OpenCode 相关插件的区别：本插件不替代 DSH 的模型供应商，不把 OpenCode 模型直接透传给主模型；它把 DSH 主模型的任务按条件外派给本机 OpenCode CLI worker，并提供会话级开关、模型菜单、持久 lane 与上下文自动交接。它不是自动省钱器：总 token 通常会增加，主要节省主模型 token 与上下文占用；费用与额度由用户自己的 OpenCode 配置决定。
 - 需要用户自备：OpenCode CLI、可用的 OpenCode provider/账号，以及 DSH Host 可解析的 `opencode` 命令。
@@ -108,7 +108,7 @@ dsh-plugin deepseek-harness dsh dsh-plugins opencode opencode-cli cordis ai-agen
 ```
 
 - README、`repository` / `homepage` / `bugs` / `keywords` 包元数据与投稿清单已补齐并推送（`dd8b312`、`cd208dd`）。
-- 提高转化率的补充项（可选）：真实界面截图或 10 秒 GIF、一个简短的使用示例（装好后在 DSH 会话里怎么开启开关/选模型/触发委派）、GitHub Release（`v1.1.0-beta.26.12.30-12`，附件可用 `npm pack` 生成的 tarball）。插件索引不认 Release 附件作为安装来源，Release 只方便手动下载。
+- 提高转化率的补充项（可选）：真实界面截图或 10 秒 GIF、一个简短的使用示例（装好后在 DSH 会话里怎么开启开关/选模型/触发委派）、GitHub Release（`v1.1.0-beta.26.12.30-13`，附件可用 `npm pack` 生成的 tarball）。插件索引不认 Release 附件作为安装来源，Release 只方便手动下载。
 - 如果仓库还没有设置，建议顺手开启 Secret scanning、Dependabot 与 Issues。
 
 ## 5. npm 发布（第二阶段）
@@ -143,14 +143,14 @@ DSH 主模型负责拆解任务、写清约束和验收标准、复核结果；O
 限制先说清：
 - 不是自动省钱器，总 token 通常会增加；主要省的是主模型 token 和上下文
 - 不带账号/额度，需要自己装好并登录 OpenCode CLI
-- 目前只在 Windows 的 DSH Desktop 0.3.0-rc.5 / 0.4.0-rc.1 实机验证；Linux/macOS 欢迎反馈
+- 目前只在 Windows 的 DSH Desktop 0.3.0-rc.5 / 0.4.0-rc.2 实机验证；Linux/macOS 欢迎反馈
 - 社区 Beta 插件，不是 DeepSeek 官方插件
 
 仓库：https://github.com/TKMYM/dsh-opencode-cli
 安装：DSH 插件页添加 `github:TKMYM/dsh-opencode-cli`，或在「发现」里添加索引源 https://tkymym.github.io/dsh-opencode-cli/market/index.json （需先启用自定义插件索引；索引部署后生效）
 ```
 
-英文一句话版本：*I built an OpenCode CLI delegation bridge for DSH: per-session switch, model picker, persistent worker lanes with automatic context handoff, and native background-job reporting. It's a community Beta (Windows verified on DSH 0.3.0-rc.5 / 0.4.0-rc.1) and not a guaranteed cost saver. Repo: https://github.com/TKMYM/dsh-opencode-cli*
+英文一句话版本：*I built an OpenCode CLI delegation bridge for DSH: per-session switch, model picker, persistent worker lanes with automatic context handoff, and native background-job reporting. It's a community Beta (Windows verified on DSH 0.3.0-rc.5 / 0.4.0-rc.2) and not a guaranteed cost saver. Repo: https://github.com/TKMYM/dsh-opencode-cli*
 
 ## 7. 行动清单
 
