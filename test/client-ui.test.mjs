@@ -70,7 +70,7 @@ class HookRuntime {
       show() { this.open = true },
       close() { this.open = false },
       getBoundingClientRect() { return { ...rect } },
-      contains() { return true },
+      contains(target) { return target === this },
     }
   }
 
@@ -145,6 +145,16 @@ function createHarness() {
   let rafRequestCount = 0
   const animationFrames = new Map()
   const reducedMotionListeners = new Set()
+  const windowListeners = new Map()
+  const documentListeners = new Map()
+  const addListener = (store, type, listener) => {
+    if (typeof listener !== 'function') return
+    if (!store.has(type)) store.set(type, new Set())
+    store.get(type).add(listener)
+  }
+  const removeListener = (store, type, listener) => {
+    if (store.has(type)) store.get(type).delete(listener)
+  }
   const reducedMotionMedia = {
     matches: false,
     media: '(prefers-reduced-motion: reduce)',
@@ -159,8 +169,8 @@ function createHarness() {
     __ModuleLoader__: { load(value) { definition = value } },
     innerWidth: 1280,
     innerHeight: 900,
-    addEventListener() {},
-    removeEventListener() {},
+    addEventListener(type, listener) { addListener(windowListeners, type, listener) },
+    removeEventListener(type, listener) { removeListener(windowListeners, type, listener) },
     matchMedia(query) {
       if (query === '(prefers-reduced-motion: reduce)') return reducedMotionMedia
       return { matches: false, media: query, addEventListener() {}, removeEventListener() {} }
@@ -173,7 +183,10 @@ function createHarness() {
     },
     cancelAnimationFrame(id) { animationFrames.delete(id) },
   }
-  const documentObject = { addEventListener() {}, removeEventListener() {} }
+  const documentObject = {
+    addEventListener(type, listener) { addListener(documentListeners, type, listener) },
+    removeEventListener(type, listener) { removeListener(documentListeners, type, listener) },
+  }
   function loadModule() {
     definition = undefined
     // 用独立函数作用域加载客户端源码，并提供浏览器侧的最小全局对象。
@@ -263,6 +276,9 @@ function createHarness() {
     requestedAnimationFrames() { return rafRequestCount },
     resetAnimationFrameCount() { rafRequestCount = 0 },
     reducedMotionListenerCount() { return reducedMotionListeners.size },
+    dispatchWindowEvent(type, event = {}) {
+      for (const listener of [...(windowListeners.get(type) || [])]) listener(event)
+    },
     reloadModule() { loadModule() },
     detach() { active = null },
   }
@@ -413,6 +429,10 @@ assert.match(String(forceBadge.props.style.color), /#dc2626|red/i, '菜单标题
 assert.equal(first.tree.props['data-force-delegate'], 'on')
 dialog = findOne(first.tree, node => node.type === 'dialog')
 assert.equal(dialog.dom.open, true, '切换强制委派后菜单保持打开')
+harness.dispatchWindowEvent('scroll', { target: { nodeType: 1 } })
+await settle(first)
+dialog = findOne(first.tree, node => node.type === 'dialog')
+assert.equal(dialog.dom.open, true, '命令触发的对话区滚动不应关闭菜单')
 
 findOne(first.tree, node => node.props && node.props['data-opencode-settings'] !== undefined).props.onClick({})
 await settle(first)

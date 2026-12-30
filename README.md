@@ -4,7 +4,7 @@
 
 **把本机 OpenCode CLI 接入 DeepSeek Harness（DSH），作为独立模型与账号上的委派执行后端。**
 
-`v1.1.0-beta.26.12.31-1` · `DSH 0.4.0-rc.2` · `engines.dsh: ^0.3.0-rc.5 || ^0.4.0-rc.2` · MIT · 纯 ESM，零运行时依赖
+`v1.1.0-beta.26.12.31-2` · `DSH 0.4.0-rc.2` · `engines.dsh: ^0.3.0-rc.5 || ^0.4.0-rc.2` · MIT · 纯 ESM，零运行时依赖
 
 ---
 
@@ -74,7 +74,7 @@ OpenCode CLI bridge 把本机 OpenCode CLI 作为 DSH 主模型可按条件委�
 
 #### 客户端状态桥
 
-`client.js` 通过 module-loader 只静态注入稳定的 `slots` 与 `remote`，运行时按 `remote:commands`（DSH 0.4+ 冒号键）→ `remote.commands`（0.3 点号键）→ `ctx.remote.commands` 的顺序解析命令服务，允许服务稍后就绪。次级菜单使用原生 `<dialog>` 进入 top-layer，避免被输入框容器裁剪；点击外部、Esc、resize/scroll 会关闭。显示设置中的复选框使用 `role="checkbox"` 与 `aria-checked`，红色“强制委派”使用 `role="switch"` 与 `aria-checked`，状态由 `/opencode` 描述符 payload 的可选 `f` 字段（`0/1`）恢复；每次操作后重新向 Host 读取权威状态，错误显示在弹窗的 `role="alert"` 区域。这是当前 DSH 未提供第三方动态 Remote 命名空间下的桥接方式：复用已有公开的 commands descriptor 通道，不自行挂载私有 Remote contribution；升级 DSH 时需要回归 `commands.list` 与 `definitionId` 行为。
+`client.js` 通过 module-loader 只静态注入稳定的 `slots` 与 `remote`，运行时按 `remote:commands`（DSH 0.4+ 冒号键）→ `remote.commands`（0.3 点号键）→ `ctx.remote.commands` 的顺序解析命令服务，允许服务稍后就绪。次级菜单使用原生 `<dialog>` 进入 top-layer，避免被输入框容器裁剪；点击外部、Esc 或窗口 resize 会关闭，对话区滚动不会误关闭菜单。显示设置中的复选框使用 `role="checkbox"` 与 `aria-checked`，红色“强制委派”使用 `role="switch"` 与 `aria-checked`，状态由 `/opencode` 描述符 payload 的可选 `f` 字段（`0/1`）恢复；每次操作后重新向 Host 读取权威状态，错误显示在弹窗的 `role="alert"` 区域。这是当前 DSH 未提供第三方动态 Remote 命名空间下的桥接方式：复用已有公开的 commands descriptor 通道，不自行挂载私有 Remote contribution；升级 DSH 时需要回归 `commands.list` 与 `definitionId` 行为。
 
 #### 强制委派的作用域实现
 
@@ -248,7 +248,7 @@ The model cannot change the switch, visible set, or active model through tool ar
 
 #### Client state bridge
 
-`client.js` statically injects only stable `slots` and `remote` services. It resolves the commands service at call time in the order `remote:commands` (DSH 0.4+ colon key) → `remote.commands` (0.3 dot key) → `ctx.remote.commands`, tolerating delayed service readiness. The secondary menu uses a native `<dialog>.show()` to enter the top layer so the composer's overflow cannot clip it; outside click, Escape, resize, and scroll close it. Visibility checkboxes use `role="checkbox"` and `aria-checked`, while red **强制委派** uses `role="switch"` and `aria-checked`; its state is restored from the optional `f` field (`0/1`) in the `/opencode` descriptor payload. After each action the client re-reads authoritative Host state and renders failures in the dialog's `role="alert"` region. Because DSH does not expose a third-party dynamic Remote namespace, the plugin reuses the public commands descriptor channel instead of mounting a private Remote contribution. Upgrades should regression-test `commands.list` and `definitionId` behavior.
+`client.js` statically injects only stable `slots` and `remote` services. It resolves the commands service at call time in the order `remote:commands` (DSH 0.4+ colon key) → `remote.commands` (0.3 dot key) → `ctx.remote.commands`, tolerating delayed service readiness. The secondary menu uses a native `<dialog>.show()` to enter the top layer so the composer's overflow cannot clip it; outside click, Escape, or window resize closes it, while transcript scrolling does not dismiss it. Visibility checkboxes use `role="checkbox"` and `aria-checked`, while red **强制委派** uses `role="switch"` and `aria-checked`; its state is restored from the optional `f` field (`0/1`) in the `/opencode` descriptor payload. After each action the client re-reads authoritative Host state and renders failures in the dialog's `role="alert"` region. Because DSH does not expose a third-party dynamic Remote namespace, the plugin reuses the public commands descriptor channel instead of mounting a private Remote contribution. Upgrades should regression-test `commands.list` and `definitionId` behavior.
 
 #### Scoped implementation of forced delegation
 

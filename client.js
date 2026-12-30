@@ -957,12 +957,6 @@ window.__ModuleLoader__.load({
           setMenuOpen(false)
         }
         const closeOnViewportChange = () => setMenuOpen(false)
-        const onViewportScroll = (event) => {
-          const dialog = menuRef.current
-          const target = event.target
-          if (dialog && target && typeof target.nodeType === 'number' && dialog.contains(target)) return
-          setMenuOpen(false)
-        }
         const onEscape = (event) => {
           if (event.key !== 'Escape') return
           event.preventDefault()
@@ -971,12 +965,10 @@ window.__ModuleLoader__.load({
         document.addEventListener('pointerdown', onPointerDown, true)
         document.addEventListener('keydown', onEscape, true)
         window.addEventListener('resize', closeOnViewportChange)
-        window.addEventListener('scroll', onViewportScroll, true)
         return () => {
           document.removeEventListener('pointerdown', onPointerDown, true)
           document.removeEventListener('keydown', onEscape, true)
           window.removeEventListener('resize', closeOnViewportChange)
-          window.removeEventListener('scroll', onViewportScroll, true)
         }
       }, [menuOpen])
 
