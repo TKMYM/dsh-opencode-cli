@@ -61,12 +61,12 @@
       },
       "versions": [
         {
-          "version": "1.1.0-beta.4",
-          "publishTimestamp": 1798631201,
+          "version": "1.1.0-beta.26.12.30-12",
+          "publishTimestamp": 1798640867,
           "source": {
             "type": "git",
             "url": "https://github.com/TKMYM/dsh-opencode-cli",
-            "commit": "0b65f7add2f79684f6114296a9d6208aea93ae12"
+            "commit": "eb69fe2ad19c62328bdb0b41e904870c5be64776"
           },
           "engines": {
             "dsh": "^0.3.0-rc.5 || ^0.4.0-rc.1"
