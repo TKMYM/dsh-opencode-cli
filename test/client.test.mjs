@@ -81,4 +81,10 @@ assert.deepEqual([...plugin.inject], ['slots', 'remote'], 'static inject contain
   assert.equal(resolve(), commands)
 }
 
-console.log('client tests passed: dynamic remote command resolution across DSH service-key conventions')
+// Discovery status is read from the descriptor and surfaces a retryable alert.
+assert.match(source, /data-opencode-discovery': 'failed'/)
+assert.match(source, /data-opencode-discovery-retry/)
+assert.match(source, /'\/opencode refresh'/)
+assert.match(source, /data-opencode-refresh/)
+
+console.log('client tests passed: dynamic remote command resolution across DSH service-key conventions and discovery refresh controls')

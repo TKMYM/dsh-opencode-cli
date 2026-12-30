@@ -68,11 +68,20 @@ window.__ModuleLoader__.load({
       const visible = payload.mv.filter((id) => typeof id === 'string' && models.some((item) => item.id === id))
       const selectedModel = typeof payload.m === 'string' && payload.m ? payload.m : null
       if (selectedModel && !visible.includes(selectedModel)) visible.push(selectedModel)
+      const discovery = typeof payload.ds === 'string' && payload.ds
+        ? {
+            state: payload.ds,
+            error: typeof payload.de === 'string' && payload.de ? payload.de : null,
+            count: Number.isFinite(payload.dn) ? payload.dn : 0,
+            includeDiscovered: payload.di === 1,
+          }
+        : null
       return {
         enabled: payload.e === 1,
         model: selectedModel,
         models,
         visible,
+        discovery,
       }
     }
 
@@ -140,6 +149,7 @@ window.__ModuleLoader__.load({
       const [model, setModel] = React.useState(null)
       const [models, setModels] = React.useState([])
       const [visible, setVisible] = React.useState([])
+      const [discovery, setDiscovery] = React.useState(null)
       const [busy, setBusy] = React.useState(null)
       const [error, setError] = React.useState(null)
       const [menuOpen, setMenuOpen] = React.useState(false)
@@ -151,6 +161,7 @@ window.__ModuleLoader__.load({
         setModel(payload.model)
         setModels(payload.models)
         setVisible(payload.visible)
+        setDiscovery(payload.discovery || null)
         setError(null)
       }, [])
 
@@ -310,6 +321,34 @@ window.__ModuleLoader__.load({
         })()
       }, [getCommands, sessionId, busy, status, error, load, applyPayload])
 
+      const refreshModels = React.useCallback(() => {
+        if (!sessionId || busy || status === 'loading' || status === 'error') return
+        if (error !== null) { load(); return }
+        const epoch = epochRef.current
+        setBusy('refresh')
+        setError(null)
+        ;(async () => {
+          let commandFailure = null
+          try {
+            await runCommand(requireCommands(getCommands), sessionId, '/opencode refresh')
+          } catch (failure) {
+            commandFailure = failure
+          }
+          if (epochRef.current !== epoch) return
+          try {
+            const fresh = await readState(requireCommands(getCommands), sessionId)
+            if (epochRef.current === epoch) applyPayload(fresh)
+          } catch (refreshError) {
+            if (epochRef.current === epoch) setError('刷新模型发现后读取状态失败：' + errorMessage(refreshError))
+          } finally {
+            if (epochRef.current === epoch) {
+              if (commandFailure !== null) setError(errorMessage(commandFailure))
+              setBusy(null)
+            }
+          }
+        })()
+      }, [getCommands, sessionId, busy, status, error, load, applyPayload])
+
       const openSettings = React.useCallback(() => {
         if (!sessionId || status === 'loading' || status === 'error' || error !== null || busy) return
         setError(null)
@@ -431,7 +470,47 @@ window.__ModuleLoader__.load({
         }),
       }
 
+      const noticeBoxStyle = {
+        marginBottom: '8px', padding: '7px 8px', borderRadius: '7px',
+        fontSize: '11.5px', lineHeight: '16px', wordBreak: 'break-word',
+      }
+      let discoveryNotice = null
+      if (discovery && discovery.state === 'failed') {
+        discoveryNotice = React.createElement('div', {
+          key: 'discovery', role: 'alert', 'data-opencode-discovery': 'failed',
+          style: Object.assign({}, noticeBoxStyle, { background: 'color-mix(in srgb, ' + COLORS.error + ' 9%, transparent)', color: COLORS.error }),
+        },
+          React.createElement('div', null, '模型发现失败，当前仅加载配置的 ' + models.length + ' 个模型。' + (discovery.error ? discovery.error : '')),
+          React.createElement('div', { style: { display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginTop: '6px' } },
+            React.createElement('button', Object.assign({}, smallButton, {
+              key: 'retry-discovery',
+              'data-opencode-discovery-retry': '',
+              disabled: loading || busy !== null,
+              onClick: refreshModels,
+              style: Object.assign({}, smallButton.style, { cursor: loading || busy !== null ? 'default' : 'pointer' }),
+            }), busy === 'refresh' ? '正在刷新…' : '重试模型发现'),
+            React.createElement('span', { style: { color: COLORS.secondary } }, '也可运行 /opencode refresh')
+          )
+        )
+      } else if (discovery && discovery.state === 'skipped') {
+        discoveryNotice = React.createElement('div', {
+          key: 'discovery', role: 'status', 'data-opencode-discovery': 'skipped',
+          style: Object.assign({}, noticeBoxStyle, { background: COLORS.surface, color: COLORS.secondary }),
+        }, '模型发现已关闭（discoverModels:false），当前仅显示配置的 ' + models.length + ' 个模型。')
+      } else if (discovery && discovery.state === 'ok' && discovery.includeDiscovered === false && discovery.count > models.length) {
+        discoveryNotice = React.createElement('div', {
+          key: 'discovery', role: 'status', 'data-opencode-discovery': 'limited',
+          style: Object.assign({}, noticeBoxStyle, { background: COLORS.surface, color: COLORS.secondary }),
+        }, '本机发现 ' + discovery.count + ' 个模型；includeDiscovered 未开启，当前只列出配置的 ' + models.length + ' 个。')
+      } else if (discovery && discovery.error) {
+        discoveryNotice = React.createElement('div', {
+          key: 'discovery', role: 'status', 'data-opencode-discovery': 'warning',
+          style: Object.assign({}, noticeBoxStyle, { background: 'color-mix(in srgb, ' + COLORS.error + ' 9%, transparent)', color: COLORS.error }),
+        }, discovery.error)
+      }
+
       const pickerChildren = [
+        discoveryNotice,
         React.createElement('div', { key: 'section-row', style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', marginBottom: '6px' } },
           React.createElement('div', { key: 'section', style: { fontSize: '11px', lineHeight: '16px', fontWeight: 600, letterSpacing: '0.02em', color: COLORS.secondary } }, '主模型调用时使用的 CLI 模型'),
           React.createElement('button', Object.assign({}, smallButton, {
@@ -507,7 +586,7 @@ window.__ModuleLoader__.load({
           }), '← 返回模型选择'),
           React.createElement('span', { key: 'count', style: { fontSize: '11px', color: COLORS.secondary } }, '已显示 ' + visible.length + ' / ' + models.length)
         ),
-        React.createElement('div', { key: 'settings-help', style: { marginBottom: '7px', fontSize: '11px', lineHeight: '16px', color: COLORS.secondary } }, '勾选的模型会出现在调用菜单；返回上一层点击单选项即设为当前调用模型。正在调用的模型会保留。'),
+        React.createElement('div', { key: 'settings-help', style: { marginBottom: '7px', fontSize: '11px', lineHeight: '16px', color: COLORS.secondary } }, '勾选的模型会出现在调用菜单；返回上一层点击单选项即设为当前调用模型。正在调用的模型会保留。完整列表可滚动；点“显示全部可用”可一次勾选本机模型。'),
         React.createElement('div', { key: 'settings-actions', style: { display: 'flex', gap: '6px', flexWrap: 'wrap', marginBottom: '8px' } },
           React.createElement('button', Object.assign({}, smallButton, {
             key: 'all',
@@ -522,8 +601,16 @@ window.__ModuleLoader__.load({
             disabled: loading || busy !== null,
             onClick: resetVisibleModels,
             style: Object.assign({}, smallButton.style, { cursor: loading || busy !== null ? 'default' : 'pointer' }),
-          }), '恢复默认显示')
+          }), '恢复默认显示'),
+          React.createElement('button', Object.assign({}, smallButton, {
+            key: 'refresh',
+            'data-opencode-refresh': '',
+            disabled: loading || busy !== null,
+            onClick: refreshModels,
+            style: Object.assign({}, smallButton.style, { cursor: loading || busy !== null ? 'default' : 'pointer' }),
+          }), busy === 'refresh' ? '刷新中…' : '刷新模型')
         ),
+        discoveryNotice,
         React.createElement('div', { key: 'settings-list', role: 'group', 'aria-label': '显示在调用菜单中的 OpenCode 模型', style: { display: 'flex', flexDirection: 'column', gap: '3px' } },
           models.map((option) => {
             const shown = visible.includes(option.id)

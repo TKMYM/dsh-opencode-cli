@@ -2,6 +2,14 @@
 
 ## 未发布修订
 
+### 模型发现失败可重试、可手动刷新并可诊断
+
+- **背景**：DSH Desktop `0.4.0-rc.2` 运行中菜单显示“显示设置 4/4”，目录只有显式配置的 4 个模型；终端 `opencode models` 返回 43 个，最小真实 `opencode_run` 探针返回 `OK`。确认是一次性启动发现失败后无重试、无界面提示。
+- Host：模型发现改为 `discoverModels({ retry, republish })`；失败记录 `failed` 与错误，按 2s、5s 做两次后台重试（定时器 `unref`，卸载/重载清理并中止在途探测），并发刷新复用同一 `discoveryFlight`。新增 `/opencode refresh`，成功后更新目录与可用性、去重追加新模型、保留并标记消失模型为不可用，并重发全局与各 live 非默认 Agent 的 `/opencode` descriptor（包括更新后的 `models` 与发现状态）。
+- Client：状态 payload 新增可选 `ds`（发现状态）、`de`（错误）、`dn`（发现数量）、`di`（`includeDiscovered`）字段；菜单显示发现失败原因与“重试模型发现”按钮，`discoverModels:false` / `includeDiscovered:false` 显示说明；显示设置页新增“刷新模型”按钮，并提示列表可滚动。
+- `/opencode doctor` 的发现失败提示增加 `/opencode refresh` 建议；`/opencode status` 同步附带发现失败说明。
+- 验证：`test/host.test.mjs` 增补发现失败、后台重试安排、手动刷新、默认/非默认 Agent descriptor 重发、重复刷新去重与模型消失标记不可用的回归；`test/client.test.mjs` 增补新入口断言；`npm test` 三个套件通过。真实 UI 点击交互未做鼠标级验收。
+
 ### 明确内存状态、重启边界与手工清理说明（Issue #1）
 
 - `/opencode doctor` 的 Worker 行限定为「同一 Host 生命周期内」复用会话，并新增两项提示：状态持久性（重启/重载/Agent 销毁后丢失 lane→session、上下文计数与待交接摘要，同一 lane 下次调用新建 archived 会话，旧会话留在 OpenCode 且不被插件引用或自动删除）与手工清理（`opencode session delete <sessionID>` 删除确认不再需要的会话及子会话；OpenCode 2.6.7 的 `opencode session list` 未说明可列出 archived 会话，插件不提供孤儿发现/批量清理入口）。

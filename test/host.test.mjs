@@ -480,7 +480,11 @@ assert.equal(host.guards.size, 1)
 const A = host.agent('A')
 const B = host.agent('B')
 let state = decode(host.effective(A))
-assert.deepEqual(state, { v: 2, e: 1, m: DSF, mv: [DSF, KIMI], c: [[DSF, 'DeepSeek V4.1 Flash 1214'], [KIMI, 'Kimi K3.1 Pro']] })
+assert.deepEqual(state, {
+  v: 2, e: 1, m: DSF, mv: [DSF, KIMI],
+  c: [[DSF, 'DeepSeek V4.1 Flash 1214'], [KIMI, 'Kimi K3.1 Pro']],
+  ds: 'skipped', dn: 0, di: 0, de: null,
+})
 assert.equal(A.scopedCommands.size, 0, 'default-state agent reads the global descriptor')
 
 // Tool call on default state uses configured default model and installs no timer.
@@ -818,6 +822,78 @@ assert.equal(result.kind, 'success')
 assert.deepEqual(decode(discoveredHost.effective(D)).mv, [DSF, KIMI, GLM], 'reset restores explicit defaults')
 await cleanupDiscovered()
 discoveredHost.restore()
+
+// --- discovery failure, background retry scheduling, and manual refresh ----
+const discoverOptions = {
+  modelsOutput: 'not a model id\n',
+  versionOutput: 'opencode 9.9.9-refresh\n',
+}
+const refreshHost = createHost(discoverOptions)
+const cleanupRefresh = await apply(refreshHost.ctx, {
+  ...config,
+  discoverModels: true,
+  includeDiscovered: true,
+  discoveryTimeoutMs: 1234,
+  models: [{ id: DSF, label: 'DeepSeek V4.1 Flash 1214' }, { id: KIMI, label: 'Kimi K3.1 Pro' }],
+})
+const RF = refreshHost.agent('RF')
+const RF_OFF = refreshHost.agent('RF-OFF')
+let refreshState = decode(refreshHost.effective(RF))
+assert.equal(refreshState.ds, 'failed')
+assert.match(refreshState.de, /未返回任何可用模型/)
+assert.equal(refreshState.di, 1)
+assert.equal(refreshState.dn, 0)
+assert.equal(refreshState.c.length, 2)
+assert.ok(refreshHost.delays.includes(1234), 'bounded discovery timeout')
+assert.ok(refreshHost.delays.includes(2000), 'failed discovery schedules a background retry')
+assert.equal(refreshHost.spawns.filter(spec => spec.argv[1] === 'models').length, 1)
+
+// Leave one Agent with a scoped descriptor before the catalog changes.
+result = await refreshHost.command(RF_OFF, ' off')
+assert.equal(result.kind, 'success')
+assert.match(result.text, /模型发现失败.*\/opencode refresh/)
+assert.equal(decode(refreshHost.effective(RF_OFF)).ds, 'failed')
+
+// The CLI recovers; manual refresh rebuilds the catalog and both descriptor surfaces.
+discoverOptions.modelsOutput = `${DSF}\n${KIMI}\nopencode-go/refreshed-model\n`
+result = await refreshHost.command(RF, ' refresh')
+assert.equal(result.kind, 'success')
+assert.match(result.text, /本机 OpenCode 提供 3 个模型；模型目录 3 项/)
+refreshState = decode(refreshHost.effective(RF))
+assert.equal(refreshState.ds, 'ok')
+assert.equal(refreshState.dn, 3)
+assert.equal(refreshState.de, null)
+assert.deepEqual(refreshState.c, [
+  [DSF, 'DeepSeek V4.1 Flash 1214', 1],
+  [KIMI, 'Kimi K3.1 Pro', 1],
+  ['opencode-go/refreshed-model', 'refreshed-model', 1],
+])
+const scopedAfterRefresh = decode(refreshHost.effective(RF_OFF))
+assert.equal(scopedAfterRefresh.e, 0, 'non-default Agent state survives descriptor refresh')
+assert.equal(scopedAfterRefresh.ds, 'ok')
+assert.equal(scopedAfterRefresh.c.length, 3, 'scoped shadow receives the refreshed catalog')
+
+result = await refreshHost.command(RF, ' show opencode-go/refreshed-model')
+assert.equal(result.kind, 'success')
+assert.ok(decode(refreshHost.effective(RF)).mv.includes('opencode-go/refreshed-model'))
+
+// Refresh never duplicates entries; a model removed from the CLI stays visible but unavailable.
+discoverOptions.modelsOutput = `${DSF}\n${KIMI}\n`
+result = await refreshHost.command(RF, ' refresh')
+assert.equal(result.kind, 'success')
+refreshState = decode(refreshHost.effective(RF))
+assert.equal(refreshState.ds, 'ok')
+assert.equal(refreshState.dn, 2)
+assert.equal(refreshState.c.filter(pair => pair[0] === 'opencode-go/refreshed-model').length, 1)
+assert.equal(refreshState.c.find(pair => pair[0] === 'opencode-go/refreshed-model')[2], 0)
+assert.ok(refreshState.mv.includes('opencode-go/refreshed-model'), 'current visibility is preserved with an unavailable marker')
+
+await cleanupRefresh()
+assert.equal(refreshHost.globalCommands.size, 0)
+assert.equal(RF_OFF.scopedCommands.size, 0)
+assert.equal(refreshHost.tools.size, 0)
+assert.equal(refreshHost.providers.size, 0)
+refreshHost.restore()
 
 // Leave non-default state on both agents, then verify teardown is complete.
 await host.command(A, ' off')

@@ -184,31 +184,98 @@ export async function apply(ctx, rawConfig = {}) {
     model: defaultModel,
     visible: Object.freeze([...defaultVisible]),
   })
-  const discovery = { state: 'skipped', error: null, count: 0 }
+  let disposed = false
+  const discovery = {
+    state: config.discoverModels === false ? 'skipped' : 'idle',
+    error: null,
+    count: 0,
+    updatedAt: 0,
+  }
+  const DISCOVERY_RETRY_DELAYS_MS = [2000, 5000]
+  let discoveryFlight = null
+  let discoveryController = null
+  let discoveryRetryTimer
+  let discoveryRetryAttempt = 0
 
-  // Optional startup capability discovery. Only model ids are read; no prompt
-  // or user data is sent. Failure never blocks plugin activation, and the UI
-  // still works while availability is unknown.
-  if (config.discoverModels !== false) {
-    try {
-      const result = await runUtility(ctx, { command, args: ['models'], timeoutMs: discoveryTimeoutMs, maxOutputBytes: 64000 })
-      if (result.timedOut) throw new Error(`opencode models 超时（${discoveryTimeoutMs}ms）`)
-      if (result.exitCode !== 0) throw new Error(`opencode models 退出码 ${result.exitCode}${result.output ? '：' + result.output.trim().slice(0, 400) : ''}`)
-      const ids = parseModelList(result.output)
-      if (ids.length === 0) throw new Error('opencode models 未返回任何可用模型')
-      const available = new Set(ids)
-      for (const option of models) option.available = available.has(option.id)
-      if (config.includeDiscovered === true) {
-        for (const id of ids) {
-          if (!models.some(option => option.id === id)) models.push({ id, label: labelFromId(id), available: true })
-        }
-      }
-      discovery.state = 'ok'
-      discovery.count = ids.length
-    } catch (error) {
-      discovery.state = 'failed'
-      discovery.error = error instanceof Error ? error.message : String(error)
+  function clearDiscoveryRetry() {
+    if (discoveryRetryTimer !== undefined) {
+      clearTimeout(discoveryRetryTimer)
+      discoveryRetryTimer = undefined
     }
+    discoveryRetryAttempt = 0
+  }
+
+  function scheduleDiscoveryRetry() {
+    if (disposed || config.discoverModels === false || discoveryRetryTimer !== undefined) return
+    if (discoveryRetryAttempt >= DISCOVERY_RETRY_DELAYS_MS.length) return
+    const delay = DISCOVERY_RETRY_DELAYS_MS[discoveryRetryAttempt++]
+    discoveryRetryTimer = setTimeout(() => {
+      discoveryRetryTimer = undefined
+      if (!disposed) void discoverModels({ retry: true, republish: true })
+    }, delay)
+    // Do not keep a CLI/test process alive only for a pending background retry.
+    if (typeof discoveryRetryTimer?.unref === 'function') discoveryRetryTimer.unref()
+  }
+
+  function applyModelIds(ids) {
+    const available = new Set(ids)
+    for (const option of models) option.available = available.has(option.id)
+    if (config.includeDiscovered === true) {
+      for (const id of ids) {
+        if (!models.some(option => option.id === id)) models.push({ id, label: labelFromId(id), available: true })
+      }
+    }
+    discovery.state = 'ok'
+    discovery.error = null
+    discovery.count = ids.length
+    discovery.updatedAt = Date.now()
+  }
+
+  // Optional capability discovery. Only model ids are read; no prompt or user
+  // data is sent. Failure never blocks plugin activation, and the UI still
+  // works while availability is unknown. A failed startup probe is retried in
+  // the background and can always be refreshed explicitly with /opencode refresh.
+  async function discoverModels({ retry = true, republish = false } = {}) {
+    if (config.discoverModels === false) return false
+    if (discoveryFlight) return discoveryFlight
+    if (!retry) clearDiscoveryRetry()
+    const controller = new AbortController()
+    discoveryController = controller
+    const flight = (async () => {
+      try {
+        const result = await runUtility(ctx, { command, args: ['models'], timeoutMs: discoveryTimeoutMs, maxOutputBytes: 64000, signal: controller.signal })
+        if (disposed) return false
+        if (result.timedOut) throw new Error(`opencode models 超时（${discoveryTimeoutMs}ms）`)
+        if (result.exitCode !== 0) throw new Error(`opencode models 退出码 ${result.exitCode}${result.output ? '：' + result.output.trim().slice(0, 400) : ''}`)
+        const ids = parseModelList(result.output)
+        if (ids.length === 0) throw new Error('opencode models 未返回任何可用模型')
+        applyModelIds(ids)
+        clearDiscoveryRetry()
+        if (republish) {
+          try {
+            await republishCommandSurfaces()
+          } catch (error) {
+            discovery.error = `模型列表已更新，但刷新界面状态失败：${errorMessage(error)}`
+          }
+        }
+        return true
+      } catch (error) {
+        if (disposed) return false
+        discovery.state = 'failed'
+        discovery.error = errorMessage(error)
+        if (retry) scheduleDiscoveryRetry()
+        return false
+      } finally {
+        if (discoveryFlight === flight) discoveryFlight = null
+        if (discoveryController === controller) discoveryController = null
+      }
+    })()
+    discoveryFlight = flight
+    return flight
+  }
+
+  if (config.discoverModels !== false) {
+    await discoverModels({ retry: true, republish: false })
   }
 
   /** Non-default state only: @type {Map<object, {state:{enabled:boolean,model:string|undefined}, restrictDispose?:Function, commandDispose?:Function}>} */
@@ -220,7 +287,6 @@ export async function apply(ctx, rawConfig = {}) {
   // waiting in a worker's FIFO. Cancelling a task aborts its queue wait and any
   // OpenCode CLI child it currently owns.
   const activeTasks = new Map()
-  let disposed = false
 
   function linkSignals(signals) {
     const controller = new AbortController()
@@ -681,6 +747,10 @@ export async function apply(ctx, rawConfig = {}) {
       c: models.map(model => model.available === null
         ? [model.id, model.label]
         : [model.id, model.label, model.available ? 1 : 0]),
+      ds: discovery.state,
+      dn: discovery.count,
+      di: config.includeDiscovered === true ? 1 : 0,
+      de: discovery.error ?? null,
     }
     return STATE_TAG + Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url')
   }
@@ -699,7 +769,10 @@ export async function apply(ctx, rawConfig = {}) {
     } catch {
       // Visibility is diagnostic detail; the state itself remains authoritative.
     }
-    return `${state.enabled ? 'OpenCode 已开启（仅当前会话）' : 'OpenCode 已关闭（仅当前会话）'}；CLI 调用模型：${modelText(state.model)}；菜单显示 ${state.visible.length}/${models.length} 个模型${visibility}`
+    let discoveryNote = ''
+    if (discovery.state === 'failed') discoveryNote = `；模型发现失败（${discovery.error}），可运行 /opencode refresh 重试`
+    else if (discovery.state === 'skipped') discoveryNote = '；模型发现已关闭（discoverModels:false）'
+    return `${state.enabled ? 'OpenCode 已开启（仅当前会话）' : 'OpenCode 已关闭（仅当前会话）'}；CLI 调用模型：${modelText(state.model)}；菜单显示 ${state.visible.length}/${models.length} 个模型${visibility}${discoveryNote}`
   }
 
   function stateCommandDefinition(state) {
@@ -708,9 +781,44 @@ export async function apply(ctx, rawConfig = {}) {
       definitionId: encodeState(state),
       name: COMMAND_NAME,
       description: `${state.enabled ? 'OpenCode 已开启' : 'OpenCode 已关闭'} · CLI 模型：${labelOf(state.model)}${unavailable ? '（本机不可用）' : ''}`,
-      input: { hint: '[on|off|status|model <id>|show <id>|hide <id>|visible <all|default|ids…>|doctor]' },
+      input: { hint: '[on|off|status|model <id>|show <id>|hide <id>|visible <all|default|ids…>|refresh|doctor]' },
       recordInput: false,
       handler: commandHandler,
+    }
+  }
+
+  /**
+   * Replace the command descriptors after the model catalog changes. The
+   * client reads models from the effective `/opencode` descriptor, so the
+   * global default definition and every live non-default Agent shadow must be
+   * republished; otherwise the UI would keep showing the pre-refresh catalog.
+   */
+  async function republishCommandSurfaces() {
+    if (disposed) return
+    const previousGlobal = commandDispose
+    await disposeSafely(previousGlobal)
+    if (disposed) return
+    commandDispose = toDisposer(ctx.commands.register(stateCommandDefinition(defaultState)))
+    for (const agent of [...entries.keys()]) {
+      const previousTail = stateTails.get(agent) ?? Promise.resolve()
+      const refresh = previousTail.catch(() => {}).then(async () => {
+        if (disposed) return
+        const entry = entries.get(agent)
+        if (!entry) return
+        const previous = entry.commandDispose
+        entry.commandDispose = undefined
+        await disposeSafely(previous)
+        if (disposed) return
+        const scope = commandsOf(agent)
+        if (!scope || typeof scope.register !== 'function') return
+        entry.commandDispose = toDisposer(scope.register(stateCommandDefinition(entry.state)))
+      })
+      stateTails.set(agent, refresh)
+      try {
+        await refresh
+      } finally {
+        if (stateTails.get(agent) === refresh) stateTails.delete(agent)
+      }
     }
   }
 
@@ -905,8 +1013,9 @@ export async function apply(ctx, rawConfig = {}) {
       lines.push(unavailable.length === 0
         ? '- 模型可用性：菜单中的模型在本机均可用'
         : `- 本机不可用：${unavailable.map(model => model.id).join('、')}（请检查 OpenCode 登录/权限或修改配置 model/models）`)
+      if (discovery.error) lines.push(`- 模型目录同步告警：${discovery.error}`)
     } else if (discovery.state === 'failed') {
-      lines.push(`- 模型发现失败：${discovery.error}。模型可用性未知；仍可尝试调用，或先在终端运行 opencode models 排查。`)
+      lines.push(`- 模型发现失败：${discovery.error}。当前模型目录 ${models.length} 项，可用性未知；可运行 /opencode refresh 重试，或在终端运行 opencode models 排查。`)
     } else {
       lines.push('- 模型发现：已关闭（discoverModels:false）')
     }
@@ -937,6 +1046,18 @@ export async function apply(ctx, rawConfig = {}) {
       }
       if (verb === 'status') return { kind: 'success', text: stateText(agent) }
       if (verb === 'doctor' || verb === 'check') return { kind: 'success', text: await doctorText(agent, signal) }
+      if (verb === 'refresh') {
+        if (config.discoverModels === false) {
+          return { kind: 'error', text: '模型发现已关闭（discoverModels:false）；请启用 discoverModels 后重启插件，再运行 /opencode refresh。' }
+        }
+        await discoverModels({ retry: false, republish: true })
+        if (discovery.state !== 'ok') {
+          return { kind: 'error', text: `模型发现失败：${discovery.error ?? '未知错误'}。当前模型目录 ${models.length} 项；请检查 OpenCode CLI 与登录状态后重试 /opencode refresh。` }
+        }
+        const current = getState(agent)
+        const warning = discovery.error ? `；界面状态刷新告警：${discovery.error}` : ''
+        return { kind: 'success', text: `模型发现已刷新：本机 OpenCode 提供 ${discovery.count} 个模型；模型目录 ${models.length} 项，当前菜单显示 ${current.visible.length} 项${warning}。` }
+      }
       if (verb === 'model' || verb === 'models') {
         const requested = rest.join(' ').trim()
         const current = getState(agent)
@@ -1008,7 +1129,7 @@ export async function apply(ctx, rawConfig = {}) {
         await setState(agent, current => ({ ...current, visible: orderedVisible(requested, current.model) }))
         return { kind: 'success', text: stateText(agent) }
       }
-      return { kind: 'error', text: '用法：/opencode [on|off|status|toggle|model <id>|show <id>|hide <id>|visible <all|default|ids…>|doctor]' }
+      return { kind: 'error', text: '用法：/opencode [on|off|status|toggle|model <id>|show <id>|hide <id>|visible <all|default|ids…>|refresh|doctor]' }
     } catch (error) {
       return { kind: 'error', text: error instanceof Error ? error.message : String(error) }
     }
@@ -1024,7 +1145,7 @@ export async function apply(ctx, rawConfig = {}) {
 
   // 2. The global command carries the default state. Non-default Agents shadow
   // it with the same name and a definitionId carrying their current state.
-  const commandDispose = toDisposer(ctx.commands.register(stateCommandDefinition(defaultState)))
+  let commandDispose = toDisposer(ctx.commands.register(stateCommandDefinition(defaultState)))
 
   // 3. Main-model tools. Model selection belongs to the user's input-bar menu;
   // the model selects only a workstream lane, never the CLI model or timeout.
@@ -1172,6 +1293,8 @@ export async function apply(ctx, rawConfig = {}) {
 
   return async () => {
     disposed = true
+    clearDiscoveryRetry()
+    if (discoveryController) discoveryController.abort(new Error(PLUGIN_UNLOADED_RUN_MESSAGE))
     stateTails.clear()
     if (typeof offDispose === 'function') offDispose()
     workers.dispose()
@@ -1188,5 +1311,6 @@ export async function apply(ctx, rawConfig = {}) {
       await disposeSafely(entry.restrictDispose)
     }
     await Promise.allSettled(pending.map(task => task.done))
+    if (discoveryFlight) await discoveryFlight.catch(() => {})
   }
 }

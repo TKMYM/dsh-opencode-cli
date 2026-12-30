@@ -27,8 +27,8 @@
 - 右侧 `▾`：打开次级菜单。顶部是同一开关；主视图只列出当前会话已勾选显示的 CLI 模型，单选并显示名称与 id。选择只改变 OpenCode CLI 的模型，不改变当前 DSH 主模型。
 - **两级模型选择**：主视图右上“显示设置 N/M”进入显示集合管理页；该页列出完整模型目录，可逐项勾选/取消、显示全部可用、恢复默认显示，再点“← 返回模型选择”回到单选项。正在调用的模型被锁定并标为“当前调用”，要隐藏它必须先切到别的已显示模型。`/opencode model` 同样只接受当前显示且可用的模型。显示集合与当前模型不改变可用性探测结果；不可用模型不能新加入显示或调用。
 - 菜单/按钮状态从 Host 按会话恢复：切换会话或刷新页面不会串状态。点击主按钮、菜单内开关、选模型或改变显示集合会通过 DSH 已有的人工命令通道记录 `command/run`、`command/done`；纯读取状态用 `commands.list`，不写会话日志。
-- 启动时用最多 `discoveryTimeoutMs`（默认 8000ms）执行 `opencode models`，读取模型 id 并校验显式配置项。显式 `models`（以及其中缺失的默认 `model`）组成初始显示集合；`includeDiscovered:true` 时其余本机模型追加到目录但不自动显示，由用户按会话在显示设置勾选。本机目录为 43 项、默认显示 4 项。菜单中本机不存在的模型置灰并标记“本机不可用”，若当前选中模型不可用会显示红色警告；Host 拒绝选择不可用或未显示的模型。探测失败不会阻止插件启用，状态变为“可用性未知”，可用 `/opencode doctor` 排查。
-- 斜杠命令：`/opencode [on|off|status|toggle]`、`/opencode model <id>`、`/opencode model`（列出当前显示模型）、`/opencode show <id>`、`/opencode hide <id>`、`/opencode visible [all|default|reset|<id> …]`、`/opencode shown`、`/opencode doctor`（探测 CLI 版本与路径、当前会话模型、模型发现数量、目录/显示项数、不可用模型、超时、输出上限、worker 全局/按模型预算与 handoff 超时）。模型不能自行改开关、显示集合或模型；工具参数中也不提供 `model` 覆盖，只允许选择 lane。
+- 启动时用最多 `discoveryTimeoutMs`（默认 8000ms）执行 `opencode models`，读取模型 id 并校验显式配置项。显式 `models`（以及其中缺失的默认 `model`）组成初始显示集合；`includeDiscovered:true` 时其余本机模型追加到目录但不自动显示，由用户按会话在显示设置勾选。本机目录为 43 项、默认显示 4 项。菜单中本机不存在的模型置灰并标记“本机不可用”，若当前选中模型不可用会显示红色警告；Host 拒绝选择不可用或未显示的模型。探测失败不会阻止插件启用，状态变为 `failed` 并保留错误文本；菜单显示失败原因与“重试模型发现”按钮，Host 在后台按 2s、5s 间隔做两次有限重试（定时器 `unref`，卸载/重载时清理并中止进行中的探测）。`/opencode refresh` 可随时手动重跑 `opencode models`；成功后更新目录与可用性，并重新发布全局默认及每个 live 非默认 Agent 的 `/opencode` descriptor（状态 payload 以 `ds`/`de`/`dn`/`di` 携带发现状态、错误、发现数量与 `includeDiscovered`）。刷新会去重追加新模型；从本机列表消失的模型保留在目录中并标记为不可用。
+- 斜杠命令：`/opencode [on|off|status|toggle]`、`/opencode model <id>`、`/opencode model`（列出当前显示模型）、`/opencode show <id>`、`/opencode hide <id>`、`/opencode visible [all|default|reset|<id> …]`、`/opencode shown`、`/opencode refresh`（重新运行模型发现并刷新目录/可用性/界面状态；`discoverModels:false` 时返回错误提示）、`/opencode doctor`（探测 CLI 版本与路径、当前会话模型、模型发现数量、目录/显示项数、不可用模型、超时、输出上限、worker 全局/按模型预算与 handoff 超时）。模型不能自行改开关、显示集合或模型；工具参数中也不提供 `model` 覆盖，只允许选择 lane。
 
 ## 超时策略（重点）
 
@@ -63,7 +63,7 @@
 - `command`：CLI 名称或绝对路径，默认 `opencode`，由 DSH Host 进程的 PATH 解析。
 - `model`：默认 CLI 调用模型（本机 `opencode-go/deepseek-v4.1-flash`）。
 - `models`：初始显示在调用菜单中的模型，`{id,label}`；也定义默认显示集合。可按目标机器 `opencode models` 的输出增删；id 必须能被该机 CLI 与其账号使用。未列出时默认仅有 `model`。
-- `discoverModels`：默认 `true`。启动时调用本机 `opencode models` 标出配置项可用性并收集全部模型 id；不会发送模型 prompt。
+- `discoverModels`：默认 `true`。启动时调用本机 `opencode models` 标出配置项可用性并收集全部模型 id；不会发送模型 prompt。启动探测失败后按 2s、5s 做两次后台重试；`/opencode refresh` 清除待执行重试并立即重新探测。
 - `discoveryTimeoutMs`：启动探测上限，默认 8000，范围 500–20000；只约束这个短探测，不是模型调用超时。
 - `includeDiscovered`：代码默认 `false`（目录只保留显式 `models`）；随包配置为 `true`，把本机发现但未列出的模型追加到目录，供“显示设置”勾选。它们不改变初始显示集合，只有用户勾选后才进入调用主列表；显式配置项即使本机不可用仍留在默认显示集合并置灰警告，用户可在显示设置中取消。
 - `timeoutMs`：默认 0 不限时；显式正数才限时。
@@ -101,7 +101,7 @@ DSH 的 `engines.dsh` 是加载前契约闸门，正确做法是保留它并维�
 - Client 与 Host 之间是通过人工命令 descriptor 回传状态，`definitionId` 被当作插件私有的隐藏数据字段。这是当前 DSH 版本不提供第三方动态 Remote 命名空间下的务实桥；它依赖 `commands.list` 返回 definitionId 与 module-loader 形态，升级 DSH 时要重点回归。若未来 DSH 提供受支持的动态 Remote，应迁移到类型化 RPC。
 - 开关、模型、显示集合与 worker 状态仅保存在 live Host 内存：DSH 重启/插件重载/Agent 销毁后回到默认开启、默认模型与配置默认显示集合，并丢失 lane→session 映射、contextTokens、待交接摘要与队列。同一 lane 在重启后的下一次调用会新建 archived 会话，不会续接旧会话；OpenCode 后台服务中此前创建的 archived sessions 仍然存在，但不再被插件引用，也不会自动删除，当前没有孤儿会话发现或批量清理入口。OpenCode 2.6.7 可用 `opencode session delete <sessionID>` 手工删除确认不再需要的会话（包含子会话）；该版本 `opencode session list` 的帮助未说明能列出 archived 会话，不能据此枚举全部孤儿。这是有意的会话级、进程内语义，跨重启持久化列为待评估的 enhancement，尚未实现。DSH job 记录也是进程内状态，终态任务保留给用户查看，Host 重启后清空。
 - UI 文案目前中文写死（按钮/菜单），未接 `ctx.locale` 做完整多语言；英文 metadata 已更新。
-- 没有 DSH `Config` schema 校验；配置值在代码中做类型/范围归一化，模型可用性通过启动探测校验，非法模型 id 在执行 `/opencode model` 或 CLI 时被拒绝。启动探测会使插件激活最多等待一个 `discoveryTimeoutMs`；如目标机 CLI 启动很慢，可调小该值或设 `discoverModels:false`。
+- 没有 DSH `Config` schema 校验；配置值在代码中做类型/范围归一化，模型可用性通过启动探测校验，非法模型 id 在执行 `/opencode model` 或 CLI 时被拒绝。启动探测会使插件激活最多等待一个 `discoveryTimeoutMs`；如目标机 CLI 启动很慢，可调小该值或设 `discoverModels:false`。启动发现失败时目录先退回显式配置模型，菜单显示原因并允许用手动按钮或 `/opencode refresh` 重试，不再静默停留在 4 个模型。
 - 真实 CLI 的模型可用性、认证、费用、网络由目标机 OpenCode 决定；插件解析 JSON 文本/会话/用量并透传结果。若 CLI 输出格式变化导致解析不到 sessionID/usage，会退回原始文本且该次无法推进上下文计数；输出被截断且没有最终 usage 时会保守标记轮换。
 - 委派路由策略是主模型遵循的默认行为规则，不是 Host 强制调度：开关开启只是允许按条件直接委派，不要求外派；插件不做语义审计，也不能在 Host 层限制外派次数或判断任务是否“足够实质且可验证”。模型若不遵循，可在对话中重申；长期可在 persona/preset 中加入更高优先级规则，或用评测数据衡量外派率与总成本。开启期间指引会占用少量主模型输入 token；每次外派与并行都会增加总 OpenCode token/请求量，是否净省取决于任务规模、回传长度与两边模型价差。
 - 上下文用量按 `step_finish.tokens` 的 `input + cache.read + cache.write + output + reasoning` 近似估算，不是厂商精确计费；全局 `400000` 面向 ≥100 万窗口的目录模型，随包 `rotateAtTokensByModel` 以示例环境 `/api/model` 元数据为 10 个小窗口模型设置约40%预算。模型新增/换账号/窗口变化后需核对覆盖表，未知小窗口模型会回退到全局值。轮换是延迟到该 lane 下一次任务才生成交接；若该 lane 不再使用则不会多花摘要调用。
@@ -133,3 +133,10 @@ DSH 的 `engines.dsh` 是加载前契约闸门，正确做法是保留它并维�
 - 发布前审计补充：并发状态命令串行化并基于最新状态更新；相对 `cwd` 按 Session 目录解析；`startCli` 在缺省 cwd 时使用 Host 进程目录；provider 拒绝后保留已收集 stdout/stderr/exit；后置 provider 失败不再误标非零退出；空输出诊断保留 stderr；交接摘要忽略带 error 事件的响应；空 provider prompt 在登记 job/启动 CLI 前拒绝；Client 滚动长列表不再关闭菜单，Esc/焦点恢复与错误重试路径修正。测试增补 `client.test.mjs` 及上述回归。
 - **并行编排指引强化（2026-12-27，历史记录，规则已被下一条取代）**：实际源码 `index.js` 的 `OFFLOAD_GUIDANCE` 与 `opencode_run` 工具描述已更新为默认执行子进程/最大独立拆解/同消息 N 路扇出/失败恢复继续走 OpenCode；`test/host.test.mjs` 对这些条款及旧弱措辞移除的断言通过，其余 host 与 real-process suite 仍全通过。此验收只覆盖文案、注册契约与原有执行代码；真实主模型的自主并行外派率需另开新会话用真实任务测量。
 - **委派路由策略改为按条件许可（2026-12-27）**：`opencode_run` 工具描述、`OFFLOAD_GUIDANCE`、`package.json`/`locale` 描述、README 与本文档更新为“开关开启仅授予有限直接委派许可（足够实质且交付物/验收标准可独立验证），否则主模型直接处理（尤其短问题/判断类，用户明确要求自行判断或不委派时覆盖）；只并行真正独立合格工作、单个 lane 可以；主模型核验关键结论/改动/测试；失败按比例重试或直接接手”。`test/host.test.mjs` 断言新策略关键条款、移除旧的默认/首要外派、N≥2 强制扇出、路由错误、必须证明 worker 无能力等措辞，并校验 package/locale 元数据同步；开关默认状态、模型菜单、持久 worker/轮换/超时/job 等执行机制未改动。`node test/host.test.mjs` 与 `node test/process-timeout.test.mjs` 通过；本次未做真实模型实机外派率测量。
+
+## 模型发现重试与手动刷新（2026-12-30）
+
+- **现场**：DSH Desktop `0.4.0-rc.2` 运行中菜单显示“显示设置 4/4”，即目录只剩显式配置的 4 个模型；同一时刻终端 `opencode models` 返回 43 个模型（耗时约 0.15s），通过插件发起的最小真实 `opencode_run` 探针也成功返回 `OK`。说明 CLI 解析、启动与调用链路正常，问题是一次性启动发现失败后没有重试或界面提示，目录一直停在显式 4 项。
+- **Host**：`discoverModels` 重构成可复用的 `discoverModels({ retry, republish })`；失败时记录 `failed` 与错误文本，按 2s、5s 安排两次后台重试（`unref`、单飞 `discoveryFlight`），成功或手动刷新时清理定时器；卸载/重载会中止进行中的探测。新增 `/opencode refresh`，成功后更新可用性并去重追加新模型，重发全局与各 live 非默认 Agent 的命令描述符；从 CLI 消失的模型保留并标记不可用。
+- **Client**：descriptor payload 新增可选发现状态字段，菜单显示“模型发现失败，当前仅加载配置的 N 个模型 + 错误文本 + 重试按钮”；`discoverModels:false` 与 `includeDiscovered:false` 分别显示说明；显示设置页新增“刷新模型”按钮与滚动提示。
+- **验证**：`test/host.test.mjs` 新增发现失败 → 后台重试调度 → 手动刷新成功 → 默认/非默认 Agent descriptor 同步 → 重复刷新不重复 → 消失模型标记不可用的完整回归；`test/client.test.mjs` 断言新状态/重试/刷新入口存在；`npm test` 三个套件通过。面板交互未做真实鼠标点击验收。
