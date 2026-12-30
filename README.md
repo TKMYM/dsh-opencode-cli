@@ -4,7 +4,7 @@
 
 **把本机 OpenCode CLI 接入 DeepSeek Harness（DSH），作为独立模型与账号上的委派执行后端。**
 
-`v1.1.0-beta.26.12.30-13` · `engines.dsh: ^0.3.0-rc.5 || ^0.4.0-rc.2` · MIT · 纯 ESM，零运行时依赖
+`v1.1.0-beta.26.12.30-13` · `DSH 0.4.0-rc.2` · `engines.dsh: ^0.3.0-rc.5 || ^0.4.0-rc.2` · MIT · 纯 ESM，零运行时依赖
 
 ---
 
