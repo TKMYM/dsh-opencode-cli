@@ -22,7 +22,7 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
       - name: Syntax check
-        run: node --check index.js && node --check cli.js && node --check workers.js && node --check client.js
+        run: node --check index.js && node --check cli.js && node --check workers.js && node --check client.js && node --check scripts/version.mjs
       - name: Unit and real-process tests
         run: npm test
       - name: Package dry run

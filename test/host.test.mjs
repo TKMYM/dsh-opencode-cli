@@ -11,6 +11,8 @@ import {
   normalizeRotateAtTokens,
   normalizeRotateAtTokensByModel,
   contextUsageFromTokens,
+  createUsageTotals,
+  accumulateUsageTotals,
   parseOpenCodeEvents,
   buildHandoffPrompt,
   buildWorkerPrompt,
@@ -63,7 +65,9 @@ function createHost(options = {}) {
     getAll(agent) {
       const hidden = new Set()
       for (const entry of agent.restrictions) if (!entry.disposed) for (const name of entry.filter.deny ?? []) hidden.add(name)
-      return TOOL_NAMES.filter(name => !hidden.has(name)).map(name => ({ name }))
+      const names = TOOL_NAMES.filter(name => !hidden.has(name))
+      for (const name of agent.scopedTools.keys()) if (!names.includes(name)) names.push(name)
+      return names.map(name => ({ name }))
     },
     guard(fn) { guards.add(fn); return () => guards.delete(fn) },
     register(tool) {
@@ -271,7 +275,7 @@ function createHost(options = {}) {
 
   function agent(id) {
     if (agents.has(id)) return agents.get(id)
-    const a = { id, session: { id }, restrictions: [], scopedCommands: new Map(), ctx: {} }
+    const a = { id, session: { id }, restrictions: [], scopedCommands: new Map(), scopedTools: new Map(), ctx: {} }
     const scopedTools = {
       restrict(filter) {
         const entry = { filter, disposed: false }
@@ -282,6 +286,11 @@ function createHost(options = {}) {
           const index = a.restrictions.indexOf(entry)
           if (index >= 0) a.restrictions.splice(index, 1)
         }
+      },
+      register(tool) {
+        assert.equal(a.scopedTools.has(tool.name), false, 'no duplicate scoped tool ' + tool.name)
+        a.scopedTools.set(tool.name, tool)
+        return () => { if (a.scopedTools.get(tool.name) === tool) a.scopedTools.delete(tool.name) }
       },
     }
     const scopedCommands = {
@@ -303,6 +312,7 @@ function createHost(options = {}) {
   return {
     ctx, guards, globalCommands, tools, providers, handlers, spawns, runs, delays, jobRecords, jobs, agent, effective, command,
     getAll: rootTools.getAll,
+    resolvedTool: (a, name) => a.scopedTools.get(name) ?? tools.get(name),
     setResolveFailure(error) { resolveFailure = error },
     restore() { globalThis.setTimeout = realSetTimeout },
   }
@@ -368,12 +378,25 @@ const parsedProbe = parseOpenCodeEvents([
   JSON.stringify({ type: 'reasoning', sessionID: 'ses_probe', part: { type: 'reasoning', text: 'private reasoning' } }),
   JSON.stringify({ type: 'text', sessionID: 'ses_probe', part: { type: 'text', text: 'OK' } }),
   JSON.stringify({ type: 'step_finish', sessionID: 'ses_probe', part: { tokens: { input: 69, output: 3, reasoning: 0, cache: { read: 6912, write: 0 } } } }),
+  JSON.stringify({ type: 'step_finish', sessionID: 'ses_probe', part: { tokens: { input: 11, output: 5, reasoning: 7, cache: { read: 13, write: 2 } } } }),
   '{"type":"text","sessionID":"ses_probe","part":{"text":"partial',
 ].join('\n'))
 assert.equal(parsedProbe.sawJson, true)
 assert.equal(parsedProbe.sessionId, 'ses_probe')
 assert.equal(parsedProbe.text, 'OK')
-assert.equal(parsedProbe.usage.contextTokens, 6984)
+assert.equal(parsedProbe.usage.contextTokens, 38, 'usage keeps the last step for context budgeting')
+assert.deepEqual(parsedProbe.usageTotals, {
+  input: 80, output: 8, reasoning: 7, cacheRead: 6925, cacheWrite: 2, total: 7022, steps: 2,
+})
+assert.deepEqual(parseOpenCodeEvents('').usageTotals, {
+  input: 0, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0, total: 0, steps: 0,
+})
+const accumulatedUsage = createUsageTotals()
+accumulateUsageTotals(accumulatedUsage, parsedProbe.usageTotals)
+accumulateUsageTotals(accumulatedUsage, parsedProbe.usage)
+assert.deepEqual(accumulatedUsage, {
+  input: 91, output: 13, reasoning: 14, cacheRead: 6938, cacheWrite: 4, total: 7060, steps: 3,
+})
 assert.equal(parsedProbe.errors.length, 0)
 const parsedError = parseOpenCodeEvents(JSON.stringify({ type: 'error', sessionID: '', error: { type: 'unknown', message: 'bad session' } }))
 assert.equal(parsedError.text, '')
@@ -409,6 +432,7 @@ assert.match(mainTool.description, /retry only when a retry is likely to help; o
 assert.match(mainTool.description, /Apply the delegation policy in guidance/)
 assert.match(mainTool.description, /structured terminal failure diagnostic/)
 assert.match(mainTool.description, /persistent OpenCode worker session/)
+assert.match(mainTool.description, /model argument changes only the OpenCode CLI model/)
 assert.equal(mainTool.guidance.order, 'TOOL_SUBAGENT')
 for (const phrase of [
   'plugin switch is ON',
@@ -434,16 +458,45 @@ for (const phrase of [
   'Otherwise fall back directly: handle the task yourself in the main model or use another suitable approach',
   'Retries are optional, not mandatory, and you do not need to prove worker incapacity before falling back',
   'Same-lane calls are serialized; different lanes run concurrently',
+  'MODEL ROUTING',
+  `DeepSeek V4.1 Flash 1214 (${DSF})`,
+  `Kimi K3.1 Pro (${KIMI})`,
+  'model argument is required on every opencode_run call',
+  'Match each task to a suitable model based on task difficulty, required capability, and cost/latency',
+  'Do not route the simplest, mechanical, or trivial work to the strongest, smartest, most capable, or most expensive model',
+  'only one visible model can handle it',
+  'separate opencode_run call per task/workstream',
+  'own CLI subprocess',
+  'never changes the DSH main model',
+  'Complex implementation or research should go to a capable model',
+  'QUALITY & RECOVERY',
+  'acknowledgment-only reply',
+  'review that makes no required edits is INCOMPLETE',
+  'do not accept it or continue prompting the same persistent lane',
+  'fresh lowercase lane with a shorter declarative brief',
+  'allowed files, deliverable, and exact verification command',
+  '60000–180000 for short checks',
+  '600000–1200000 for focused implementation',
+  'never use one short timeout for broad exploration',
+  'no sessionId and no events',
+  'retry once on a fresh lane with the same task',
+  'narrow or split the scope or raise timeoutMs',
 ]) assert.ok(mainTool.guidance.text.includes(phrase), 'guidance mentions: ' + phrase)
 assert.doesNotMatch(mainTool.guidance.text, /default and primary executor|only a last-resort fallback|Main-model execution is last-resort only|routing error|largest useful set of independent workstreams|N genuinely independent workstreams mean N parallel OpenCode workers|Fan out immediately|largest allowed wave|Recovery stays on OpenCode|not proof that OpenCode cannot solve|not substitutes for delegable OpenCode execution|silently absorb the work back|not valid reasons to bypass OpenCode|no OpenCode worker can perform it|genuinely unsuitable for delegation|binary decision gate|grunt work worth offloading|IF eligible|Prefer delegating|only when ALL of these are true/i, 'old default/mandatory-fanout/incapacity-recovery policy wording is gone')
 assert.doesNotMatch(mainTool.description, /default and primary executor|last-resort|routing error|no OpenCode worker can perform it|unsuitable for delegation|fan out recovery/i, 'tool description no longer states the old routing policy')
 assert.match(mainTool.guidance.retirement, /no longer applies/)
 assert.equal(mainTool.isConcurrencySafe({ prompt: 'independent task', lane: 'research' }), true, 'DSH may schedule independent calls in parallel')
-assert.deepEqual(mainTool.parameters.required, ['lane', 'prompt'])
+assert.deepEqual(mainTool.parameters.required, ['lane', 'prompt', 'model'], 'model is required when 2+ models are visible')
+assert.deepEqual(mainTool.parameters.properties.model.enum, [DSF, KIMI], 'global tool enum uses default visible models')
+assert.match(mainTool.parameters.properties.model.description, /DeepSeek V4\.1 Flash 1214 \(opencode-go\/deepseek-v4\.1-flash\)/)
+assert.match(mainTool.parameters.properties.model.description, /not the DSH main model/)
 assert.match(mainTool.parameters.properties.lane.description, /Same-lane calls reuse the same OpenCode session/)
 assert.match(mainTool.parameters.properties.lane.description, /use distinct lanes only for genuinely independent workstreams; a single lane is fine/)
 assert.match(mainTool.parameters.properties.prompt.description, /keeps its own lane history/)
 assert.match(mainTool.parameters.properties.prompt.description, /does not see this conversation/)
+assert.match(mainTool.parameters.properties.timeoutMs.description, /60000–180000 for short checks/)
+assert.match(mainTool.parameters.properties.timeoutMs.description, /600000–1200000 for focused implementation/)
+assert.match(mainTool.parameters.properties.timeoutMs.description, /never apply one short timeout to broad exploration/)
 
 // 仓库自有的 provider/package 元数据携带同一套路由策略。
 const packageMetadata = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
@@ -469,7 +522,8 @@ for (const [name, schema] of Object.entries(mainTool.output.schema.properties)) 
   const unsupported = Object.keys(schema).filter(key => !['type', 'description', 'title', 'default', 'examples'].includes(key))
   assert.deepEqual(unsupported, [], `DSH output schema annotation subset for ${name}`)
 }
-assert.equal(host.tools.get('opencode_run').parameters.properties.model, undefined, 'model is user-controlled, not a tool argument')
+assert.equal(host.tools.get('opencode_run').parameters.properties.model.type, 'string', 'model is a constrained tool argument')
+assert.equal(host.tools.get('opencode_run').parameters.properties.model.enum.includes(KIMI), true)
 assert.ok(host.tools.get('opencode_run').parameters.properties.timeoutMs.minimum === 0)
 assert.equal(host.tools.get('opencode_run').parameters.properties.timeoutMs.maximum, undefined, 'no 600-second schema ceiling')
 assert.equal(host.providers.size, 1)
@@ -481,14 +535,14 @@ const A = host.agent('A')
 const B = host.agent('B')
 let state = decode(host.effective(A))
 assert.deepEqual(state, {
-  v: 2, e: 1, m: DSF, mv: [DSF, KIMI],
+  v: 2, e: 1, f: 0, m: DSF, mv: [DSF, KIMI],
   c: [[DSF, 'DeepSeek V4.1 Flash 1214'], [KIMI, 'Kimi K3.1 Pro']],
   ds: 'skipped', dn: 0, di: 0, de: null,
 })
 assert.equal(A.scopedCommands.size, 0, 'default-state agent reads the global descriptor')
 
 // 默认状态下的工具调用使用已配置的默认模型，且不安装计时器。
-let result = await host.tools.get('opencode_run').execute({ lane: 'research', prompt: '  hello  ' }, { agent: A, signal: new AbortController().signal })
+let result = await host.tools.get('opencode_run').execute({ lane: 'research', prompt: '  hello  ', model: DSF }, { agent: A, signal: new AbortController().signal })
 assert.equal(result.output, 'stub-output')
 assert.equal(result.timedOut, false)
 assert.equal(result.lane, 'research')
@@ -512,20 +566,20 @@ assert.ok(firstJob.progressHistory.some(line => line.includes('正在委派到 O
 
 // 相对 cwd 按 Agent 会话目录解析，而不是 Host 进程的 cwd。
 result = await host.tools.get('opencode_run').execute(
-  { lane: 'cwd-relative', prompt: 'relative cwd', cwd: 'nested/work' },
+  { lane: 'cwd-relative', prompt: 'relative cwd', cwd: 'nested/work', model: DSF },
   { agent: A, signal: new AbortController().signal },
 )
 assert.equal(host.spawns.at(-1).cwd, resolvePath(WORK, 'nested', 'work'))
 await [...host.jobRecords.values()].at(-1).settled
 
 // 显式长超时会被原样保留，包括超过旧 600 秒上限的值。
-result = await host.tools.get('opencode_run').execute({ prompt: 'long', timeoutMs: 650000 }, { agent: A, signal: new AbortController().signal })
+result = await host.tools.get('opencode_run').execute({ prompt: 'long', timeoutMs: 650000, model: DSF }, { agent: A, signal: new AbortController().signal })
 assert.equal(result.timedOut, false)
 assert.deepEqual(host.delays, [650000])
 host.delays.length = 0
-result = await host.tools.get('opencode_run').execute({ prompt: 'zero wins over config', timeoutMs: 0 }, { agent: A, signal: new AbortController().signal })
+result = await host.tools.get('opencode_run').execute({ prompt: 'zero wins over config', timeoutMs: 0, model: DSF }, { agent: A, signal: new AbortController().signal })
 assert.equal(host.delays.length, 0)
-result = await host.tools.get('opencode_run').execute({ prompt: 'very long', timeoutMs: 9e15 }, { agent: A, signal: new AbortController().signal })
+result = await host.tools.get('opencode_run').execute({ prompt: 'very long', timeoutMs: 9e15, model: DSF }, { agent: A, signal: new AbortController().signal })
 assert.deepEqual(host.delays, [MAX_TIMER_MS])
 host.delays.length = 0
 
@@ -597,9 +651,9 @@ assert.deepEqual(host.getAll(A).map(x => x.name), TOOL_NAMES)
 assert.equal(guard({ name: 'opencode_run', agent: A }), undefined)
 
 // 选中的模型会传给 A 的主模型 CLI 工具与 external provider 的 argv，不影响 B。
-result = await host.tools.get('opencode_run').execute({ prompt: 'use selected' }, { agent: A, signal: new AbortController().signal })
+result = await host.tools.get('opencode_run').execute({ prompt: 'use selected', model: KIMI }, { agent: A, signal: new AbortController().signal })
 assertRunCall(host.spawns.at(-1).argv, { model: KIMI, prompt: 'use selected' })
-result = await host.tools.get('opencode_run').execute({ prompt: 'use default' }, { agent: B, signal: new AbortController().signal })
+result = await host.tools.get('opencode_run').execute({ prompt: 'use default', model: DSF }, { agent: B, signal: new AbortController().signal })
 assertRunCall(host.spawns.at(-1).argv, { model: DSF, prompt: 'use default' })
 let run = await host.providers.get('opencode').start({ parent: A, prompt: [{ type: 'text', text: 'delegated' }], cwd: WORK, signal: new AbortController().signal })
 const delegatedA = await run.result
@@ -622,9 +676,127 @@ await run.dispose()
 result = await host.command(A, ' model ' + DSF)
 assert.equal(result.kind, 'success')
 assert.equal(A.scopedCommands.size, 0)
+assert.equal(A.scopedTools.size, 0, 'default state returns to the global tool definition')
 assert.equal(decode(host.effective(A)).m, DSF)
 assert.equal(decode(host.effective(A)).e, 1)
 assert.equal(host.globalCommands.size, 1, 'global command untouched by per-agent overrides')
+
+// 强制委派：只影响当前 Agent 的会话状态与作用域内 opencode_run 指引。
+const baseModelTool = host.tools.get('opencode_run')
+result = await host.command(A, ' force on')
+assert.equal(result.kind, 'success')
+assert.match(result.text, /强制委派已开启/)
+assert.match(result.text, /2 个及以上可同步步骤时必须立即开始委派/)
+state = decode(host.effective(A))
+assert.equal(state.e, 1); assert.equal(state.f, 1); assert.equal(state.m, DSF)
+assert.equal(A.scopedCommands.size, 1, '强制委派属于非默认会话状态，需要作用域命令描述符')
+assert.equal(A.scopedTools.size, 1, '开启强制委派时注册一个仅当前 Agent 可见的工具覆盖')
+const forceTool = host.resolvedTool(A, 'opencode_run')
+assert.notEqual(forceTool, baseModelTool)
+assert.equal(host.resolvedTool(B, 'opencode_run'), baseModelTool, '其他 Agent 继续使用普通工具定义')
+assert.equal(B.scopedTools.size, 0)
+assert.equal(decode(host.effective(B)).f, 0)
+assert.equal(forceTool.name, 'opencode_run')
+assert.deepEqual(forceTool.parameters.required, ['lane', 'prompt', 'model'])
+assert.deepEqual(forceTool.parameters.properties.model.enum, [DSF, KIMI])
+assert.match(forceTool.guidance.text, /MODEL ROUTING/)
+assert.match(forceTool.guidance.text, /only one visible model can handle it/)
+assert.equal(forceTool.isConcurrencySafe({}), true)
+assert.equal(forceTool.guidance.order, 'TOOL_SUBAGENT')
+assert.equal(forceTool.guidance.section, 'tool:opencode_run:force')
+assert.match(forceTool.guidance.retirement, /forced OpenCode delegation policy/)
+assert.equal(baseModelTool.guidance.section, undefined, '普通会话保留原有的共享 guidance section')
+assert.doesNotMatch(baseModelTool.guidance.text, /FORCED DELEGATION MODE IS ON/)
+for (const phrase of [
+  'FORCED DELEGATION MODE IS ON',
+  'two or more synchronizable actionable steps',
+  'steps that can run concurrently or independently',
+  'MUST start delegating to OpenCode in this assistant turn',
+  'emit at least one opencode_run call immediately',
+  'SAME assistant message',
+  'distinct lowercase lanes',
+  'Do not do those steps yourself first',
+  'do not answer directly',
+  'do not ask the user whether to delegate',
+  'one self-contained worker can cover the whole set',
+  'delegation must begin immediately',
+]) assert.ok(forceTool.description.includes(phrase), '强制委派工具描述包含：' + phrase)
+for (const phrase of [
+  'MANDATORY TRIGGER',
+  'two or more synchronizable steps',
+  'executed concurrently or independently in the same wave',
+  'MUST start delegating to OpenCode in this assistant turn',
+  'Do not answer directly',
+  'do not do those steps yourself first',
+  'do not ask the user whether to delegate',
+  'Emit at least one opencode_run call now',
+  'SAME assistant message',
+  'distinct lowercase lane',
+  'one self-contained worker can cover the whole set',
+  'delegation must begin immediately',
+  'strictly sequential steps',
+  'explicit user instruction not to delegate',
+  'Verify key claims, edits, and tests before reporting',
+  'retry the same lane or adjust scope when that is likely to help',
+  'MODEL ROUTING',
+  'Do not route the simplest, mechanical, or trivial work to the strongest',
+  'separate opencode_run call per task/workstream',
+  'own CLI subprocess',
+  'never changes the DSH main model',
+  'QUALITY & RECOVERY',
+  'retry once in a fresh lowercase lane with a shorter declarative brief',
+  'retry once on a fresh lane with the same task',
+  'narrow or split the scope or raise timeoutMs',
+]) assert.ok(forceTool.guidance.text.includes(phrase), '强制委派 guidance 包含：' + phrase)
+
+// 选择其它模型不会丢失强制委派与作用域覆盖。
+result = await host.command(A, ' model ' + KIMI)
+assert.equal(result.kind, 'success')
+assert.match(result.text, /强制委派已开启/)
+assert.match(host.effective(A).description, /强制委派/)
+assert.equal(decode(host.effective(A)).f, 1)
+assert.equal(A.scopedTools.size, 1)
+assert.equal(host.resolvedTool(A, 'opencode_run'), forceTool, '模型变化不会重复注册或移除强制委派工具')
+result = await host.command(A, ' model ' + DSF)
+assert.equal(result.kind, 'success')
+assert.equal(decode(host.effective(A)).f, 1)
+assert.equal(A.scopedTools.size, 1)
+
+// 不传参数时切换强制委派；关闭后回到普通工具与默认描述符。
+result = await host.command(A, ' force status')
+assert.equal(result.kind, 'success'); assert.match(result.text, /强制委派已开启/)
+result = await host.command(A, ' force')
+assert.equal(result.kind, 'success'); assert.match(result.text, /强制委派未开启/)
+assert.equal(decode(host.effective(A)).f, 0)
+assert.equal(A.scopedTools.size, 0)
+assert.equal(A.scopedCommands.size, 0)
+assert.equal(host.resolvedTool(A, 'opencode_run'), baseModelTool)
+result = await host.command(A, ' force maybe')
+assert.equal(result.kind, 'error'); assert.match(result.text, /用法：\/opencode force/)
+
+// 关闭主开关时不能开启强制委派；先强制开启再关闭主开关会清掉强制委派。
+await host.command(A, ' off')
+result = await host.command(A, ' force on')
+assert.equal(result.kind, 'error'); assert.match(result.text, /只能在 OpenCode 已开启时设置/)
+assert.equal(decode(host.effective(A)).e, 0)
+assert.equal(decode(host.effective(A)).f, 0)
+assert.equal(A.scopedTools.size, 0)
+await host.command(A, ' on')
+assert.equal(decode(host.effective(A)).f, 0)
+assert.equal(A.scopedTools.size, 0)
+result = await host.command(A, ' force on')
+assert.equal(result.kind, 'success')
+assert.equal(A.scopedTools.size, 1)
+result = await host.command(A, ' off')
+assert.equal(result.kind, 'success')
+state = decode(host.effective(A))
+assert.equal(state.e, 0); assert.equal(state.f, 0)
+assert.equal(A.scopedTools.size, 0, '关闭 OpenCode 必须同时释放作用域强制委派工具')
+assert.deepEqual(host.getAll(A).map(entry => entry.name), ['read', 'bash', 'subagent'])
+await host.command(A, ' on')
+assert.equal(decode(host.effective(A)).f, 0)
+assert.equal(A.scopedCommands.size, 0)
+assert.equal(A.scopedTools.size, 0)
 
 // 对 B 不带参数切换，然后再次隔离。
 result = await host.command(B, '')
@@ -643,9 +815,11 @@ result = await host.command(A, ' doctor')
 assert.equal(result.kind, 'success')
 assert.match(result.text, /CLI：opencode ✓ opencode-stub-9\.9\.9/)
 assert.match(result.text, /模型发现：已关闭/)
+assert.match(result.text, /当前会话：开启；强制委派：未开启/)
 assert.match(result.text, /超时：不限时/)
 assert.match(result.text, /Worker：.*400000 tokens.*handoff/)
 assert.match(result.text, /Worker：同一 Host 生命周期内按 Agent \+ lane \+ cwd \+ model/)
+assert.match(result.text, /Token 遥测：最近缓存 \d+\/32 个任务/)
 assert.match(result.text, /状态持久性：.*live Host 内存.*Host 重启.*archived 会话.*不再引用也不会自动删除/)
 assert.match(result.text, /手工清理：.*opencode session delete <sessionID>.*同时删除子会话/)
 assert.match(result.text, /opencode session list.*未说明能列出 archived 会话.*不提供孤儿会话发现或批量清理入口/)
@@ -656,7 +830,7 @@ host.delays.length = 0
 host.setResolveFailure(new Error('subprocess-local: command "opencode" was not found on PATH'))
 const spawnFailed = await dshToolResult(
   host.tools.get('opencode_run'),
-  { prompt: 'x' },
+  { prompt: 'x', model: DSF },
   { agent: A, signal: new AbortController().signal },
 )
 const launchFailureJob = [...host.jobRecords.values()].at(-1)
@@ -689,10 +863,10 @@ host.setResolveFailure(null)
 const configuredHost = createHost()
 const cleanupConfigured = await apply(configuredHost.ctx, { ...config, timeoutMs: 700000 })
 const C = configuredHost.agent('C')
-await configuredHost.tools.get('opencode_run').execute({ prompt: 'config timeout' }, { agent: C, signal: new AbortController().signal })
+await configuredHost.tools.get('opencode_run').execute({ prompt: 'config timeout', model: DSF }, { agent: C, signal: new AbortController().signal })
 assert.deepEqual(configuredHost.delays, [700000])
 configuredHost.delays.length = 0
-await configuredHost.tools.get('opencode_run').execute({ prompt: 'unlimited override', timeoutMs: 0 }, { agent: C, signal: new AbortController().signal })
+await configuredHost.tools.get('opencode_run').execute({ prompt: 'unlimited override', timeoutMs: 0, model: DSF }, { agent: C, signal: new AbortController().signal })
 assert.equal(configuredHost.delays.length, 0)
 await cleanupConfigured()
 configuredHost.restore()
@@ -701,7 +875,7 @@ configuredHost.restore()
 const failedHost = createHost({ runExitCode: 3, runText: 'boom from OpenCode' })
 const cleanupFailed = await apply(failedHost.ctx, { ...config, discoverModels: false })
 const FAIL = failedHost.agent('F')
-const failedTool = await dshToolResult(failedHost.tools.get('opencode_run'), { lane: 'broken', prompt: 'will fail' }, { agent: FAIL, signal: new AbortController().signal })
+const failedTool = await dshToolResult(failedHost.tools.get('opencode_run'), { lane: 'broken', prompt: 'will fail', model: DSF }, { agent: FAIL, signal: new AbortController().signal })
 assert.equal(failedTool.isError, true)
 assert.equal(failedTool.error.terminal.exitCode, 3)
 assert.equal(failedTool.error.terminal.failureKind, 'nonzero')
@@ -735,7 +909,7 @@ const G = fullHost.agent('G')
 fullHost.jobs.start = () => { throw new Error('capacity full') }
 const spawnsBeforeFull = fullHost.spawns.length
 await assert.rejects(
-  fullHost.tools.get('opencode_run').execute({ lane: 'no-slot', prompt: 'must not launch' }, { agent: G, signal: new AbortController().signal }),
+  fullHost.tools.get('opencode_run').execute({ lane: 'no-slot', prompt: 'must not launch', model: DSF }, { agent: G, signal: new AbortController().signal }),
   error => /OpenCode 委派状态登记失败：capacity full/.test(error.message),
 )
 assert.equal(fullHost.spawns.length, spawnsBeforeFull, 'no invisible CLI starts when the DSH job cannot be registered')
@@ -898,6 +1072,9 @@ refreshHost.restore()
 // 让两个 Agent 停留在非默认状态，然后验证卸载清理完整。
 await host.command(A, ' off')
 await host.command(B, ' model ' + KIMI)
+result = await host.command(B, ' force on')
+assert.equal(result.kind, 'success')
+assert.equal(B.scopedTools.size, 1)
 assert.equal(A.scopedCommands.size, 1); assert.equal(B.scopedCommands.size, 1)
 await cleanup()
 assert.equal(host.globalCommands.size, 0)
@@ -906,6 +1083,7 @@ assert.equal(host.providers.size, 0)
 assert.equal(host.guards.size, 0)
 assert.equal(A.restrictions.length, 0); assert.equal(A.scopedCommands.size, 0)
 assert.equal(B.restrictions.length, 0); assert.equal(B.scopedCommands.size, 0)
+assert.equal(B.scopedTools.size, 0, '卸载插件会释放强制委派的作用域工具覆盖')
 host.restore()
 
 // --- 并发状态命令基于最新状态串行化 --------------------------------------
@@ -942,7 +1120,7 @@ const Y = inflightHost.agent('Y')
 
 // 切换 Agent 关闭时，其主模型工具调用会被中止。
 const toolOutcome = capture(inflightHost.tools.get('opencode_run').execute(
-  { prompt: 'x long tool' },
+  { prompt: 'x long tool', model: DSF },
   { agent: X, signal: new AbortController().signal },
 ))
 await tick()
@@ -1002,11 +1180,11 @@ await providerRun.dispose()
 result = await inflightHost.command(X, ' on')
 assert.equal(result.kind, 'success')
 const parallelAOutcome = capture(inflightHost.tools.get('opencode_run').execute(
-  { lane: 'parallel-a', prompt: 'x parallel a' },
+  { lane: 'parallel-a', prompt: 'x parallel a', model: DSF },
   { agent: X, signal: new AbortController().signal },
 ))
 const parallelBOutcome = capture(inflightHost.tools.get('opencode_run').execute(
-  { lane: 'parallel-b', prompt: 'x parallel b' },
+  { lane: 'parallel-b', prompt: 'x parallel b', model: DSF },
   { agent: X, signal: new AbortController().signal },
 ))
 await tick()
@@ -1030,11 +1208,11 @@ assert.match(stoppedB.error.message, /正在运行的 CLI 调用已中止/)
 result = await inflightHost.command(X, ' on')
 assert.equal(result.kind, 'success')
 const xAgainOutcome = capture(inflightHost.tools.get('opencode_run').execute(
-  { prompt: 'x again' },
+  { prompt: 'x again', model: DSF },
   { agent: X, signal: new AbortController().signal },
 ))
 const yOutcome = capture(inflightHost.tools.get('opencode_run').execute(
-  { prompt: 'y work' },
+  { prompt: 'y work', model: DSF },
   { agent: Y, signal: new AbortController().signal },
 ))
 await tick()
@@ -1057,7 +1235,7 @@ assert.equal(completedY.value.output, 'stub-output')
 // 销毁活跃 Agent 会中止它自己的运行中调用。
 const Z = inflightHost.agent('Z')
 const zOutcome = capture(inflightHost.tools.get('opencode_run').execute(
-  { prompt: 'z disposed' },
+  { prompt: 'z disposed', model: DSF },
   { agent: Z, signal: new AbortController().signal },
 ))
 await tick()
@@ -1073,7 +1251,7 @@ assert.match(stoppedZ.error.message, /会话已销毁/)
 const providerAfterCleanup = inflightHost.providers.get('opencode')
 const toolAfterCleanup = inflightHost.tools.get('opencode_run')
 const yLastOutcome = capture(inflightHost.tools.get('opencode_run').execute(
-  { prompt: 'y teardown' },
+  { prompt: 'y teardown', model: DSF },
   { agent: Y, signal: new AbortController().signal },
 ))
 await tick()
@@ -1124,7 +1302,7 @@ const W = workerHost.agent('W')
 
 // 第一次调用为工作流打开一个归档会话。
 let workerResult = await workerHost.tools.get('opencode_run').execute(
-  { lane: 'tests', prompt: 'first tests' },
+  { lane: 'tests', prompt: 'first tests', model: DSF },
   { agent: W, signal: new AbortController().signal },
 )
 assert.equal(workerResult.output, 'first result')
@@ -1144,7 +1322,7 @@ assert.equal(workerHost.spawns.length, 1)
 // 同一 lane 的下一个任务：旧会话撰写备忘录，然后新会话带着该备忘录开始；
 // 主模型只收到最终结果。
 workerResult = await workerHost.tools.get('opencode_run').execute(
-  { lane: 'tests', prompt: 'second tests' },
+  { lane: 'tests', prompt: 'second tests', model: DSF },
   { agent: W, signal: new AbortController().signal },
 )
 assert.equal(workerHost.spawns.length, 3, 'rotation = handoff call + first call on new session')
@@ -1165,10 +1343,14 @@ assert.equal(workerResult.rotationPending, false)
 assert.equal(workerResult.handoffUsed, true)
 assert.equal(workerResult.rotated, true)
 assert.equal(workerResult.output.includes('MEMO'), false, 'handoff memo never enters the main-model result')
+const [firstWorkerJob, secondWorkerJob] = [...workerHost.jobRecords.values()]
+await Promise.all([firstWorkerJob.settled, secondWorkerJob.settled])
+assert.deepEqual(decode(workerHost.effective(W)).ju[firstWorkerJob.id], [90, 15, 0, 0, 0, 105, 1])
+assert.deepEqual(decode(workerHost.effective(W)).ju[secondWorkerJob.id], [220, 25, 0, 0, 0, 245, 2], 'success rotation counts handoff + main usage')
 
 // 继任会话会复用于下一个任务，不重复注入备忘录。
 workerResult = await workerHost.tools.get('opencode_run').execute(
-  { lane: 'tests', prompt: 'third tests' },
+  { lane: 'tests', prompt: 'third tests', model: DSF },
   { agent: W, signal: new AbortController().signal },
 )
 const continuedSpawn = workerHost.spawns.at(-1)
@@ -1179,7 +1361,7 @@ assert.equal(workerResult.handoffUsed, false)
 
 // 不同工作流拥有自己的 worker/会话，不会混入测试 lane。
 workerResult = await workerHost.tools.get('opencode_run').execute(
-  { lane: 'Docs', prompt: 'docs task' },
+  { lane: 'Docs', prompt: 'docs task', model: DSF },
   { agent: W, signal: new AbortController().signal },
 )
 const docsSpawn = workerHost.spawns.at(-1)
@@ -1236,13 +1418,13 @@ const fallbackHost = createHost({
 const cleanupFallback = await apply(fallbackHost.ctx, { ...config, rotateAtTokens: 100 })
 const F = fallbackHost.agent('F')
 let fallbackResult = await fallbackHost.tools.get('opencode_run').execute(
-  { lane: 'ops', prompt: 'fallback one' },
+  { lane: 'ops', prompt: 'fallback one', model: DSF },
   { agent: F, signal: new AbortController().signal },
 )
 assert.equal(fallbackResult.rotationPending, true)
 assert.equal(fallbackResult.workerGeneration, 1)
 fallbackResult = await fallbackHost.tools.get('opencode_run').execute(
-  { lane: 'ops', prompt: 'fallback two' },
+  { lane: 'ops', prompt: 'fallback two', model: DSF },
   { agent: F, signal: new AbortController().signal },
 )
 assert.equal(fallbackHost.spawns.length, 3, 'handoff attempt still rotates when the model returns no memo')
@@ -1263,12 +1445,12 @@ const queueHost = createHost({ manualRuns: true })
 const cleanupQueue = await apply(queueHost.ctx, { ...config })
 const Q = queueHost.agent('Q')
 const queueFirst = capture(queueHost.tools.get('opencode_run').execute(
-  { lane: 'tests', prompt: 'queue first' },
+  { lane: 'tests', prompt: 'queue first', model: DSF },
   { agent: Q, signal: new AbortController().signal },
 ))
 await tick()
 const queueSecond = capture(queueHost.tools.get('opencode_run').execute(
-  { lane: 'tests', prompt: 'queue second' },
+  { lane: 'tests', prompt: 'queue second', model: DSF },
   { agent: Q, signal: new AbortController().signal },
 ))
 await tick()
@@ -1290,12 +1472,12 @@ assert.equal(queueSecondResult.value.output, 'stub-output')
 
 // 关闭还会中止仍在 FIFO 中等待的后续调用：它绝不会启动。
 const queuedCancelFirst = capture(queueHost.tools.get('opencode_run').execute(
-  { lane: 'cancel-lane', prompt: 'queue cancel first' },
+  { lane: 'cancel-lane', prompt: 'queue cancel first', model: DSF },
   { agent: Q, signal: new AbortController().signal },
 ))
 await tick()
 const queuedCancelSecond = capture(queueHost.tools.get('opencode_run').execute(
-  { lane: 'cancel-lane', prompt: 'queue cancel second' },
+  { lane: 'cancel-lane', prompt: 'queue cancel second', model: DSF },
   { agent: Q, signal: new AbortController().signal },
 ))
 await tick()
@@ -1332,7 +1514,7 @@ const cleanupTimeout = await apply(timeoutHost.ctx, { ...config })
 const T = timeoutHost.agent('T')
 const emptyTimeout = await dshToolResult(
   timeoutHost.tools.get('opencode_run'),
-  { lane: 'hang-no-text', prompt: 'hang forever', timeoutMs: 40, maxOutputBytes: 16000 },
+  { lane: 'hang-no-text', prompt: 'hang forever', timeoutMs: 40, maxOutputBytes: 16000, model: DSF },
   { agent: T, signal: new AbortController().signal },
 )
 assert.equal(emptyTimeout.isError, true, 'timeout must reach tool/result as an explicit failure')
@@ -1376,7 +1558,7 @@ assert.equal(timeoutHost.runs[0].spec.signal.aborted, true, 'timeout aborts the 
 // 超时后同一 lane 仍可继续使用，并续接它此前报告的会话 ID。
 const recoveredPromise = dshToolResult(
   timeoutHost.tools.get('opencode_run'),
-  { lane: 'hang-no-text', prompt: 'next task after timeout', timeoutMs: 1000 },
+  { lane: 'hang-no-text', prompt: 'next task after timeout', timeoutMs: 1000, model: DSF },
   { agent: T, signal: new AbortController().signal },
 )
 await tick()
@@ -1388,7 +1570,9 @@ recoveredRun.finish(0, null)
 const recovered = await recoveredPromise
 assert.equal(recovered.isError, false)
 assert.equal(recovered.value.output, 'RECOVERED_AFTER_TIMEOUT')
-assert.equal([...timeoutHost.jobRecords.values()].at(-1).status, 'completed')
+const recoveredJob = [...timeoutHost.jobRecords.values()].at(-1)
+await recoveredJob.settled
+assert.equal(recoveredJob.status, 'completed')
 await cleanupTimeout()
 timeoutHost.restore()
 
@@ -1398,7 +1582,7 @@ const cleanupEmpty = await apply(emptyHost.ctx, { ...config })
 const E = emptyHost.agent('E')
 const normalEmpty = await dshToolResult(
   emptyHost.tools.get('opencode_run'),
-  { lane: 'normal-empty', prompt: 'finish without text' },
+  { lane: 'normal-empty', prompt: 'finish without text', model: DSF },
   { agent: E, signal: new AbortController().signal },
 )
 const normalEmptyJob = [...emptyHost.jobRecords.values()].at(-1)
@@ -1422,7 +1606,7 @@ const cleanupPartial = await apply(partialHost.ctx, { ...config })
 const P = partialHost.agent('P')
 const partialPromise = dshToolResult(
   partialHost.tools.get('opencode_run'),
-  { lane: 'partial-before-timeout', prompt: 'emit some text then hang', timeoutMs: 80, maxOutputBytes: 16000 },
+  { lane: 'partial-before-timeout', prompt: 'emit some text then hang', timeoutMs: 80, maxOutputBytes: 16000, model: DSF },
   { agent: P, signal: new AbortController().signal },
 )
 await tick()
@@ -1465,7 +1649,7 @@ const cleanupExit = await apply(exitHost.ctx, { ...config })
 const XO = exitHost.agent('XO')
 const exitPromise = dshToolResult(
   exitHost.tools.get('opencode_run'),
-  { lane: 'exit-seven', prompt: 'exit nonzero', timeoutMs: 500 },
+  { lane: 'exit-seven', prompt: 'exit nonzero', timeoutMs: 500, model: DSF },
   { agent: XO, signal: new AbortController().signal },
 )
 await tick()
@@ -1500,7 +1684,7 @@ const cleanupSignal = await apply(signalHost.ctx, { ...config })
 const S = signalHost.agent('S')
 const signalPromise = dshToolResult(
   signalHost.tools.get('opencode_run'),
-  { lane: 'killed-by-signal', prompt: 'terminate by signal', timeoutMs: 500 },
+  { lane: 'killed-by-signal', prompt: 'terminate by signal', timeoutMs: 500, model: DSF },
   { agent: S, signal: new AbortController().signal },
 )
 await tick()
@@ -1531,7 +1715,7 @@ const cleanupSpawnThrow = await apply(spawnThrowHost.ctx, { ...config })
 const ST = spawnThrowHost.agent('ST')
 const spawnThrown = await dshToolResult(
   spawnThrowHost.tools.get('opencode_run'),
-  { lane: 'unexecutable-cli', prompt: 'cannot spawn', timeoutMs: 250 },
+  { lane: 'unexecutable-cli', prompt: 'cannot spawn', timeoutMs: 250, model: DSF },
   { agent: ST, signal: new AbortController().signal },
 )
 const spawnThrowJob = [...spawnThrowHost.jobRecords.values()].at(-1)
@@ -1559,7 +1743,7 @@ const cleanupReject = await apply(rejectHost.ctx, { ...config })
 const RJ = rejectHost.agent('RJ')
 const rejected = await dshToolResult(
   rejectHost.tools.get('opencode_run'),
-  { lane: 'provider-reject', prompt: 'reject after spawn', timeoutMs: 250 },
+  { lane: 'provider-reject', prompt: 'reject after spawn', timeoutMs: 250, model: DSF },
   { agent: RJ, signal: new AbortController().signal },
 )
 const rejectedJob = [...rejectHost.jobRecords.values()].at(-1)
@@ -1622,4 +1806,573 @@ assert.equal(providerTimeoutHost.runs[0].spec.signal.aborted, true)
 await cleanupProviderTimeout()
 providerTimeoutHost.restore()
 
-console.log('host tests passed: guidance, model catalog/visibility, per-model budgets, worker reuse, rotation/handoff fallback, lane FIFO, concurrency, cancellation, DSH job status/failure feedback, cleanup')
+// --- 多模型路由、必填/可选 model 与作用域工具覆盖 -------------------------
+const routingHost = createHost()
+const cleanupRouting = await apply(routingHost.ctx, {
+  ...config,
+  discoverModels: false,
+  models: [
+    { id: DSF, label: 'DeepSeek V4.1 Flash 1214' },
+    { id: KIMI, label: 'Kimi K3.1 Pro' },
+    { id: GLM, label: 'GLM-5.4' },
+  ],
+})
+const ROUTING_A = routingHost.agent('ROUTING-A')
+const ROUTING_B = routingHost.agent('ROUTING-B')
+const ROUTING_D = routingHost.agent('ROUTING-D')
+const routingBaseTool = routingHost.tools.get('opencode_run')
+assert.deepEqual(routingBaseTool.parameters.required, ['lane', 'prompt', 'model'])
+assert.deepEqual(routingBaseTool.parameters.properties.model.enum, [DSF, KIMI, GLM])
+assert.equal(routingHost.resolvedTool(ROUTING_B, 'opencode_run'), routingBaseTool)
+assert.equal(ROUTING_B.scopedTools.size, 0)
+
+// 2+ 可见模型但缺少 model：在登记任务和启动 CLI 之前拒绝。
+const routingSpawnsBefore = routingHost.spawns.length
+const routingJobsBefore = routingHost.jobRecords.size
+await assert.rejects(
+  routingHost.tools.get('opencode_run').execute(
+    { lane: 'missing-model', prompt: 'must choose a model' },
+    { agent: ROUTING_A, signal: new AbortController().signal },
+  ),
+  error => /model is required when two or more models are visible/.test(error.message),
+)
+assert.equal(routingHost.spawns.length, routingSpawnsBefore)
+assert.equal(routingHost.jobRecords.size, routingJobsBefore)
+
+// 隐藏模型后建立通用作用域工具覆盖：enum/required/guidance 绑定当前可见模型。
+result = await routingHost.command(ROUTING_A, ' hide ' + GLM)
+assert.equal(result.kind, 'success')
+assert.equal(ROUTING_A.scopedTools.size, 1)
+const hiddenVisibleTool = routingHost.resolvedTool(ROUTING_A, 'opencode_run')
+assert.notEqual(hiddenVisibleTool, routingBaseTool)
+assert.deepEqual(hiddenVisibleTool.parameters.required, ['lane', 'prompt', 'model'])
+assert.deepEqual(hiddenVisibleTool.parameters.properties.model.enum, [DSF, KIMI])
+assert.ok(hiddenVisibleTool.guidance.text.includes(`DeepSeek V4.1 Flash 1214 (${DSF})`))
+assert.ok(hiddenVisibleTool.guidance.text.includes(`Kimi K3.1 Pro (${KIMI})`))
+assert.equal(hiddenVisibleTool.guidance.text.includes('GLM-5.4'), false)
+assert.equal(hiddenVisibleTool.guidance.section, undefined, '非强制作用域覆盖仍使用普通 guidance')
+assert.equal(routingHost.resolvedTool(ROUTING_B, 'opencode_run'), routingBaseTool, '其他 Agent 继续使用全局工具')
+assert.deepEqual(routingHost.tools.get('opencode_run').parameters.properties.model.enum, [DSF, KIMI, GLM], '全局工具保持默认可见集合')
+
+// 隐藏与未知模型都在启动前被拒绝；简单任务可由主模型显式路由到较轻模型，且不改用户当前模型。
+const hiddenSpawnsBefore = routingHost.spawns.length
+await assert.rejects(
+  routingHost.tools.get('opencode_run').execute(
+    { lane: 'hidden-model', prompt: 'must reject hidden', model: GLM },
+    { agent: ROUTING_A, signal: new AbortController().signal },
+  ),
+  error => /未在当前会话菜单中显示|隐藏/.test(error.message),
+)
+await assert.rejects(
+  routingHost.tools.get('opencode_run').execute(
+    { lane: 'unknown-model', prompt: 'must reject unknown', model: 'opencode-go/not-real' },
+    { agent: ROUTING_A, signal: new AbortController().signal },
+  ),
+  error => /未知的 OpenCode 模型/.test(error.message),
+)
+assert.equal(routingHost.spawns.length, hiddenSpawnsBefore)
+assert.equal(decode(routingHost.effective(ROUTING_A)).m, DSF)
+result = await routingHost.tools.get('opencode_run').execute(
+  { lane: 'simple-rename', prompt: 'simple mechanical rename', model: KIMI },
+  { agent: ROUTING_A, signal: new AbortController().signal },
+)
+assertRunCall(routingHost.spawns.at(-1).argv, { model: KIMI, prompt: 'simple mechanical rename' })
+assert.equal(result.output, 'stub-output')
+assert.equal(decode(routingHost.effective(ROUTING_A)).m, DSF, '单次 model 路由不修改用户当前模型')
+const simpleRoutedJob = [...routingHost.jobRecords.values()].at(-1)
+await simpleRoutedJob.settled
+assert.match(simpleRoutedJob.label, /Kimi K3\.1 Pro/)
+assert.equal(simpleRoutedJob.status, 'completed')
+assert.doesNotMatch(simpleRoutedJob.label, /token/i)
+assert.doesNotMatch(simpleRoutedJob.output, /token/i)
+
+// 多个复杂任务都只能交给同一个强模型时，每个 lane 仍各起独立 CLI 进程/worker。
+const capableSpawnsBefore = routingHost.spawns.length
+const [capableA, capableB] = await Promise.all([
+  routingHost.tools.get('opencode_run').execute(
+    { lane: 'capable-a', prompt: 'complex work A', model: DSF },
+    { agent: ROUTING_A, signal: new AbortController().signal },
+  ),
+  routingHost.tools.get('opencode_run').execute(
+    { lane: 'capable-b', prompt: 'complex work B', model: DSF },
+    { agent: ROUTING_A, signal: new AbortController().signal },
+  ),
+])
+assert.equal(routingHost.spawns.length, capableSpawnsBefore + 2, '两个独立 lane 各自启动一个 CLI')
+const capableSpawns = routingHost.spawns.slice(capableSpawnsBefore)
+assert.deepEqual(capableSpawns.map(spec => spec.argv[spec.argv.indexOf('--model') + 1]), [DSF, DSF])
+assert.deepEqual(capableSpawns.map(spec => spec.argv[spec.argv.indexOf('--title') + 1]), ['DSH worker: capable-a', 'DSH worker: capable-b'])
+assert.equal(capableSpawns[0].argv.includes('--session'), false)
+assert.equal(capableSpawns[1].argv.includes('--session'), false)
+assert.equal(capableA.workerGeneration, 1)
+assert.equal(capableB.workerGeneration, 1)
+assert.notEqual(capableA.lane, capableB.lane)
+
+// 强制委派 + 可见集合变化会重建覆盖；只改当前模型不重建。
+result = await routingHost.command(ROUTING_A, ' force on')
+assert.equal(result.kind, 'success')
+const forcedVisibleTool = routingHost.resolvedTool(ROUTING_A, 'opencode_run')
+assert.equal(ROUTING_A.scopedTools.size, 1)
+assert.notEqual(forcedVisibleTool, hiddenVisibleTool)
+assert.equal(forcedVisibleTool.guidance.section, 'tool:opencode_run:force')
+assert.deepEqual(forcedVisibleTool.parameters.properties.model.enum, [DSF, KIMI])
+assert.equal(forcedVisibleTool.guidance.text.includes('GLM-5.4'), false)
+result = await routingHost.command(ROUTING_A, ' model ' + KIMI)
+assert.equal(result.kind, 'success')
+assert.equal(routingHost.resolvedTool(ROUTING_A, 'opencode_run'), forcedVisibleTool, '仅活动模型变化时保留同一覆盖对象')
+assert.equal(decode(routingHost.effective(ROUTING_A)).m, KIMI)
+
+// 只剩 1 个可见模型时 model 变为可选，省略时回退到当前活动模型；其他隐藏模型仍被拒绝。
+result = await routingHost.command(ROUTING_A, ' hide ' + DSF)
+assert.equal(result.kind, 'success')
+const soloVisibleTool = routingHost.resolvedTool(ROUTING_A, 'opencode_run')
+assert.notEqual(soloVisibleTool, forcedVisibleTool)
+assert.deepEqual(soloVisibleTool.parameters.required, ['lane', 'prompt'])
+assert.deepEqual(soloVisibleTool.parameters.properties.model.enum, [KIMI])
+assert.ok(soloVisibleTool.guidance.text.includes(`Kimi K3.1 Pro (${KIMI})`))
+assert.equal(soloVisibleTool.guidance.text.includes('DeepSeek V4.1 Flash 1214'), false)
+await assert.rejects(
+  routingHost.tools.get('opencode_run').execute(
+    { lane: 'solo-hidden', prompt: 'must reject hidden active alternative', model: DSF },
+    { agent: ROUTING_A, signal: new AbortController().signal },
+  ),
+  error => /未在当前会话菜单中显示|隐藏/.test(error.message),
+)
+result = await routingHost.tools.get('opencode_run').execute(
+  { lane: 'solo-lane', prompt: 'single visible model fallback' },
+  { agent: ROUTING_A, signal: new AbortController().signal },
+)
+assertRunCall(routingHost.spawns.at(-1).argv, { model: KIMI, prompt: 'single visible model fallback' })
+assert.equal(result.lane, 'solo-lane')
+const soloJob = [...routingHost.jobRecords.values()].at(-1)
+await soloJob.settled
+
+// 恢复可见集合再关闭强制委派：非默认活动模型仍保留普通作用域覆盖；全部回默认后移除。
+result = await routingHost.command(ROUTING_A, ' show ' + DSF)
+assert.equal(result.kind, 'success')
+const restoredForcedTool = routingHost.resolvedTool(ROUTING_A, 'opencode_run')
+assert.notEqual(restoredForcedTool, soloVisibleTool)
+assert.deepEqual(restoredForcedTool.parameters.properties.model.enum, [DSF, KIMI])
+assert.deepEqual(restoredForcedTool.parameters.required, ['lane', 'prompt', 'model'])
+result = await routingHost.command(ROUTING_A, ' force off')
+assert.equal(result.kind, 'success')
+const normalNonDefaultTool = routingHost.resolvedTool(ROUTING_A, 'opencode_run')
+assert.notEqual(normalNonDefaultTool, restoredForcedTool)
+assert.equal(normalNonDefaultTool.guidance.section, undefined)
+assert.doesNotMatch(normalNonDefaultTool.guidance.text, /FORCED DELEGATION MODE IS ON/)
+assert.deepEqual(normalNonDefaultTool.parameters.properties.model.enum, [DSF, KIMI])
+result = await routingHost.command(ROUTING_A, ' model ' + DSF)
+assert.equal(result.kind, 'success')
+assert.equal(routingHost.resolvedTool(ROUTING_A, 'opencode_run'), normalNonDefaultTool, '仅活动模型变化时再次保留普通覆盖')
+result = await routingHost.command(ROUTING_A, ' show ' + GLM)
+assert.equal(result.kind, 'success')
+assert.equal(ROUTING_A.scopedTools.size, 0)
+assert.equal(routingHost.resolvedTool(ROUTING_A, 'opencode_run'), routingBaseTool)
+
+// Agent 销毁与插件卸载都会释放通用作用域工具覆盖。
+result = await routingHost.command(ROUTING_D, ' hide ' + GLM)
+assert.equal(result.kind, 'success')
+assert.equal(ROUTING_D.scopedTools.size, 1)
+routingHost.handlers.get('agent/disposed')({ agent: ROUTING_D })
+await tick()
+assert.equal(ROUTING_D.scopedTools.size, 0, 'Agent 销毁释放作用域工具覆盖')
+result = await routingHost.command(ROUTING_A, ' hide ' + GLM)
+assert.equal(result.kind, 'success')
+assert.equal(ROUTING_A.scopedTools.size, 1)
+await cleanupRouting()
+assert.equal(routingHost.globalCommands.size, 0)
+assert.equal(routingHost.tools.size, 0)
+assert.equal(routingHost.providers.size, 0)
+assert.equal(ROUTING_A.scopedTools.size, 0, '插件卸载释放作用域工具覆盖')
+routingHost.restore()
+
+// 发现为不可用的可见模型在启动前被拒绝。
+const unavailableRoutingHost = createHost({
+  modelsOutput: `${DSF}\n`,
+  versionOutput: 'opencode 9.9.9-route\n',
+})
+const cleanupUnavailableRouting = await apply(unavailableRoutingHost.ctx, {
+  ...config,
+  discoverModels: true,
+  discoveryTimeoutMs: 1234,
+  models: [
+    { id: DSF, label: 'DeepSeek V4.1 Flash 1214' },
+    { id: KIMI, label: 'Kimi K3.1 Pro' },
+    { id: GLM, label: 'GLM-5.4' },
+  ],
+})
+const UNAVAILABLE_AGENT = unavailableRoutingHost.agent('UNAVAILABLE')
+const unavailableSpawnsBefore = unavailableRoutingHost.spawns.length
+await assert.rejects(
+  unavailableRoutingHost.tools.get('opencode_run').execute(
+    { lane: 'unavailable-model', prompt: 'must reject unavailable', model: KIMI },
+    { agent: UNAVAILABLE_AGENT, signal: new AbortController().signal },
+  ),
+  error => /当前不可用/.test(error.message),
+)
+assert.equal(unavailableRoutingHost.spawns.length, unavailableSpawnsBefore, '不可用模型不启动 CLI')
+assert.equal(unavailableRoutingHost.jobRecords.size, 0, '不可用模型不登记后台任务')
+await cleanupUnavailableRouting()
+unavailableRoutingHost.restore()
+
+// 只显示一个模型且它已不可用时，省略 model 走活动模型回退也必须被拒绝。
+const soleUnavailableHost = createHost({
+  modelsOutput: `${DSF}\n`,
+  versionOutput: 'opencode 9.9.9-sole-unavailable\n',
+})
+const cleanupSoleUnavailable = await apply(soleUnavailableHost.ctx, {
+  ...config,
+  model: KIMI,
+  discoverModels: true,
+  discoveryTimeoutMs: 1234,
+  models: [{ id: KIMI, label: 'Kimi K3.1 Pro' }],
+})
+const SOLE_UNAVAILABLE_AGENT = soleUnavailableHost.agent('SOLE-UNAVAILABLE')
+const soleUnavailableTool = soleUnavailableHost.tools.get('opencode_run')
+assert.deepEqual(soleUnavailableTool.parameters.required, ['lane', 'prompt'], '仅一个可见模型时 model 可选')
+assert.deepEqual(soleUnavailableTool.parameters.properties.model.enum, [KIMI])
+const soleSpawnsBefore = soleUnavailableHost.spawns.length
+await assert.rejects(
+  soleUnavailableTool.execute(
+    { lane: 'sole-unavailable-fallback', prompt: 'must reject unavailable active fallback' },
+    { agent: SOLE_UNAVAILABLE_AGENT, signal: new AbortController().signal },
+  ),
+  error => /当前不可用/.test(error.message),
+)
+assert.equal(soleUnavailableHost.spawns.length, soleSpawnsBefore, '不可用活动模型回退不启动 CLI')
+assert.equal(soleUnavailableHost.jobRecords.size, 0, '不可用活动模型回退不登记后台任务')
+await cleanupSoleUnavailable()
+soleUnavailableHost.restore()
+
+// 空模型目录：不生成空 enum（非法 JSON Schema），省略 model 并使用 CLI 默认模型。
+const emptyCatalogHost = createHost()
+const cleanupEmptyCatalog = await apply(emptyCatalogHost.ctx, { discoverModels: false, models: [] })
+const EMPTY_CATALOG_AGENT = emptyCatalogHost.agent('EMPTY-CATALOG')
+const emptyCatalogTool = emptyCatalogHost.tools.get('opencode_run')
+assert.equal(Object.hasOwn(emptyCatalogTool.parameters.properties, 'model'), false, '空目录时完全不生成 model 属性')
+assert.deepEqual(emptyCatalogTool.parameters.required, ['lane', 'prompt'])
+assert.match(emptyCatalogTool.guidance.text, /No CLI models are configured or visible/)
+assert.match(emptyCatalogTool.description, /omit the model argument and OpenCode CLI uses its configured default model/)
+assert.doesNotMatch(emptyCatalogTool.description, /model argument is required/)
+const emptyCatalogResult = await emptyCatalogTool.execute(
+  { lane: 'empty-catalog', prompt: 'use cli default model' },
+  { agent: EMPTY_CATALOG_AGENT, signal: new AbortController().signal },
+)
+assert.equal(emptyCatalogResult.output, 'stub-output')
+assertRunCall(emptyCatalogHost.spawns.at(-1).argv, { model: undefined, prompt: 'use cli default model' })
+const emptyCatalogJob = [...emptyCatalogHost.jobRecords.values()].at(-1)
+await emptyCatalogJob.settled
+await cleanupEmptyCatalog()
+emptyCatalogHost.restore()
+
+// --- 任务 token 累计、终态 tokenUsage 与描述符 ju -------------------------
+const tokenFailHost = createHost({
+  runText(prompt, meta) {
+    if (meta.isHandoff) return 'TOKEN-HANDOFF-MEMO'
+    if (prompt.includes('fail main')) return 'partial token failure text'
+    if (prompt.includes('seed tokens')) return 'seed tokens result'
+    return 'other token result'
+  },
+  tokens(prompt, meta) {
+    if (meta.isHandoff) return { input: 25, output: 5, reasoning: 0, cache: { read: 0, write: 0 } }
+    if (prompt.includes('seed tokens')) return { input: 15, output: 5, reasoning: 0, cache: { read: 0, write: 0 } }
+    if (prompt.includes('fail main')) return { input: 30, output: 10, reasoning: 3, cache: { read: 4, write: 2 } }
+    return { input: 1, output: 1, reasoning: 0, cache: { read: 0, write: 0 } }
+  },
+  runExitCode(prompt, meta) {
+    if (meta.isHandoff) return 0
+    if (prompt.includes('fail main')) return 5
+    return 0
+  },
+})
+const cleanupTokenFail = await apply(tokenFailHost.ctx, { ...config, discoverModels: false, rotateAtTokens: 20 })
+const TOKEN_FAIL_AGENT = tokenFailHost.agent('TOKEN-FAIL')
+await tokenFailHost.tools.get('opencode_run').execute(
+  { lane: 'usage-lane', prompt: 'seed tokens', model: DSF },
+  { agent: TOKEN_FAIL_AGENT, signal: new AbortController().signal },
+)
+const seedTokenJob = [...tokenFailHost.jobRecords.values()].at(-1)
+await seedTokenJob.settled
+assert.deepEqual(decode(tokenFailHost.effective(TOKEN_FAIL_AGENT)).ju[seedTokenJob.id], [15, 5, 0, 0, 0, 20, 1])
+const tokenFailResult = await dshToolResult(
+  tokenFailHost.tools.get('opencode_run'),
+  { lane: 'usage-lane', prompt: 'fail main after handoff', model: DSF },
+  { agent: TOKEN_FAIL_AGENT, signal: new AbortController().signal },
+)
+assert.equal(tokenFailResult.isError, true)
+assert.equal(tokenFailResult.error.failureKind, 'nonzero')
+assert.deepEqual(tokenFailResult.error.terminal.tokenUsage, {
+  input: 55, output: 15, reasoning: 3, cacheRead: 4, cacheWrite: 2, total: 79, steps: 2,
+})
+assert.equal(Object.isFrozen(tokenFailResult.error.terminal.tokenUsage), true)
+const tokenFailJob = [...tokenFailHost.jobRecords.values()].at(-1)
+await tokenFailJob.settled
+assert.equal(tokenFailJob.status, 'failed')
+assert.doesNotMatch(tokenFailJob.label, /token/i)
+const tokenFailState = decode(tokenFailHost.effective(TOKEN_FAIL_AGENT))
+assert.deepEqual(tokenFailState.ju[tokenFailJob.id], [55, 15, 3, 4, 2, 79, 2], 'handoff + main CLI 调用都计入任务')
+await cleanupTokenFail()
+tokenFailHost.restore()
+
+// 单次任务内多个 step_finish 的用量按五类累计，steps 记录已计量步数。
+const multiTokenHost = createHost({ manualRuns: true, runText: 'multi-step-output', tokens: null })
+const cleanupMultiToken = await apply(multiTokenHost.ctx, { ...config, discoverModels: false })
+const MULTI_AGENT = multiTokenHost.agent('MULTI')
+const multiPromise = dshToolResult(
+  multiTokenHost.tools.get('opencode_run'),
+  { lane: 'multi-step', prompt: 'emit two steps', model: DSF },
+  { agent: MULTI_AGENT, signal: new AbortController().signal },
+)
+await tick()
+const multiRun = multiTokenHost.runs[0]
+multiRun.emit({ type: 'step_finish', part: { type: 'finish', tokens: { input: 10, output: 2, reasoning: 1, cache: { read: 3, write: 4 } } } })
+multiRun.emit({ type: 'step_finish', part: { type: 'finish', tokens: { input: 20, output: 5, reasoning: 0, cache: { read: 6, write: 7 } } } })
+multiRun.finish(0, null)
+const multiResult = await multiPromise
+assert.equal(multiResult.isError, false)
+assert.equal(multiResult.value.output, 'multi-step-output')
+const multiJob = [...multiTokenHost.jobRecords.values()].at(-1)
+await multiJob.settled
+assert.equal(multiJob.status, 'completed')
+assert.equal(multiJob.output, 'multi-step-output')
+assert.doesNotMatch(multiJob.label, /token/i)
+assert.deepEqual(decode(multiTokenHost.effective(MULTI_AGENT)).ju[multiJob.id], [30, 7, 1, 9, 11, 58, 2])
+await cleanupMultiToken()
+multiTokenHost.restore()
+
+// 运行中的任务按 step_finish 实时发布累计用量，客户端无需等待结算即可看到增长。
+const waitMs = ms => new Promise(resolve => setTimeout(resolve, ms))
+const liveTokenHost = createHost({ manualRuns: true, runText: 'live token output', tokens: null })
+const cleanupLiveToken = await apply(liveTokenHost.ctx, { ...config, discoverModels: false })
+const LIVE_TOKEN_AGENT = liveTokenHost.agent('LIVE-TOKEN')
+const liveTokenPromise = dshToolResult(
+  liveTokenHost.tools.get('opencode_run'),
+  { lane: 'live-token', prompt: 'stream cumulative tokens', model: DSF },
+  { agent: LIVE_TOKEN_AGENT, signal: new AbortController().signal },
+)
+await tick()
+const liveTokenRun = liveTokenHost.runs[0]
+const liveTokenJob = [...liveTokenHost.jobRecords.values()].at(-1)
+assert.equal(liveTokenJob.status, 'running')
+assert.equal(decode(liveTokenHost.effective(LIVE_TOKEN_AGENT)).ju, undefined, '运行中尚未收到 step_finish 时不发布空统计')
+liveTokenRun.emit({ type: 'step_finish', part: { type: 'finish', tokens: { input: 10, output: 2, reasoning: 1, cache: { read: 3, write: 4 } } } })
+await waitMs(220)
+assert.equal(liveTokenJob.status, 'running', '发布运行中用量不得提前结算任务')
+assert.deepEqual(decode(liveTokenHost.effective(LIVE_TOKEN_AGENT)).ju[liveTokenJob.id], [10, 2, 1, 3, 4, 20, 1], '首个 step_finish 后运行中描述符即携带累计用量')
+assert.match(liveTokenJob.progress, /已累计 Token 20（1 步）/, '运行中进度同步显示累计 Token')
+liveTokenRun.emit({ type: 'step_finish', part: { type: 'finish', tokens: { input: 20, output: 5, reasoning: 0, cache: { read: 6, write: 7 } } } })
+await waitMs(380)
+assert.deepEqual(decode(liveTokenHost.effective(LIVE_TOKEN_AGENT)).ju[liveTokenJob.id], [30, 7, 1, 9, 11, 58, 2], '后续 step_finish 继续累加并节流发布')
+assert.equal(liveTokenJob.status, 'running')
+liveTokenRun.finish(0, null)
+const liveTokenResult = await liveTokenPromise
+assert.equal(liveTokenResult.isError, false)
+assert.equal(liveTokenResult.value.output, 'live token output')
+await liveTokenJob.settled
+assert.equal(liveTokenJob.status, 'completed')
+assert.equal(liveTokenJob.progress, undefined)
+assert.deepEqual(decode(liveTokenHost.effective(LIVE_TOKEN_AGENT)).ju[liveTokenJob.id], [30, 7, 1, 9, 11, 58, 2], '结算保留最终累计')
+await cleanupLiveToken()
+liveTokenHost.restore()
+
+// 最近任务 token 映射最多保留 32 项并按 jobId 回传。
+const boundedTokenHost = createHost()
+const cleanupBoundedToken = await apply(boundedTokenHost.ctx, { ...config, discoverModels: false })
+const BOUNDED_AGENT = boundedTokenHost.agent('BOUNDED')
+const boundedJobIds = []
+for (let index = 0; index < 34; index++) {
+  await boundedTokenHost.tools.get('opencode_run').execute(
+    { lane: `bounded-${index}`, prompt: `bounded task ${index}`, model: DSF },
+    { agent: BOUNDED_AGENT, signal: new AbortController().signal },
+  )
+  const job = [...boundedTokenHost.jobRecords.values()].at(-1)
+  await job.settled
+  boundedJobIds.push(job.id)
+}
+const boundedTokenState = decode(boundedTokenHost.effective(BOUNDED_AGENT))
+const boundedKeys = Object.keys(boundedTokenState.ju)
+assert.equal(boundedKeys.length, 32)
+assert.equal(boundedKeys.includes(boundedJobIds[0]), false)
+assert.equal(boundedKeys.includes(boundedJobIds[1]), false)
+assert.equal(boundedKeys.includes(boundedJobIds[2]), true)
+assert.equal(boundedKeys.includes(boundedJobIds[33]), true)
+assert.equal(boundedTokenState.ju[boundedJobIds[33]].length, 7)
+assert.deepEqual(boundedTokenState.ju[boundedJobIds[33]], [100, 5, 0, 0, 0, 105, 1])
+await cleanupBoundedToken()
+boundedTokenHost.restore()
+
+// --- Host 侧可靠性：worker 池、失败后会话续接、登记失败清理与销毁竞态 -------
+const fifoPool = new WorkerPool()
+const fifoAgent = {}
+const fifoWorker = fifoPool.workerFor(fifoAgent, { lane: 'fifo', cwd: WORK, model: DSF })
+await assert.rejects(
+  fifoPool.withTurn(fifoWorker, undefined, async () => { throw new Error('turn failed') }),
+  /turn failed/,
+)
+assert.equal(await fifoPool.withTurn(fifoWorker, undefined, async () => 'next turn'), 'next turn', 'a thrown turn releases the FIFO gate')
+
+const retirePool = new WorkerPool()
+const retireAgent = {}
+const retireWorkerEntry = retirePool.workerFor(retireAgent, { lane: 'retire', cwd: WORK, model: DSF })
+let releaseRetiredFirst
+const retiredFirstGate = new Promise((resolve) => { releaseRetiredFirst = resolve })
+let markRetiredFirstStarted
+const retiredFirstStarted = new Promise((resolve) => { markRetiredFirstStarted = resolve })
+const retiredFirstTurn = retirePool.withTurn(retireWorkerEntry, undefined, async () => {
+  markRetiredFirstStarted()
+  await retiredFirstGate
+  return 'first still finishes'
+})
+await retiredFirstStarted
+const retiredQueuedOutcome = capture(retirePool.withTurn(retireWorkerEntry, new AbortController().signal, async () => 'queued'))
+retirePool.retireAgent(retireAgent)
+const retiredQueued = await retiredQueuedOutcome
+assert.equal(retiredQueued.ok, false)
+assert.equal(retiredQueued.error.code, 'OPENCODE_WORKER_RETIRED', 'retire rejects queued turns without waiting for a blocked predecessor')
+releaseRetiredFirst()
+assert.equal(await retiredFirstTurn, 'first still finishes')
+await assert.rejects(
+  retirePool.withTurn(retireWorkerEntry, undefined, async () => 'after retire'),
+  error => error.code === 'OPENCODE_WORKER_RETIRED',
+)
+
+// 启动后 provider 拒绝仍推出了 sessionId：下一次同 lane 调用必须续接该会话。
+const adoptOptions = { rejectRunDone: new Error('transport closed after session start'), runText: 'adopted worker result' }
+const adoptHost = createHost(adoptOptions)
+const cleanupAdopt = await apply(adoptHost.ctx, { ...config, discoverModels: false })
+const AD = adoptHost.agent('AD')
+const adoptFirst = await dshToolResult(
+  adoptHost.tools.get('opencode_run'),
+  { lane: 'adopt-resume', prompt: 'first fails after session', timeoutMs: 500, model: DSF },
+  { agent: AD, signal: new AbortController().signal },
+)
+assert.equal(adoptFirst.isError, true)
+assert.equal(adoptFirst.error.failureKind, 'error')
+const adoptSessionId = adoptFirst.error.terminal.sessionId
+assert.match(adoptSessionId, /^ses_stub_/, 'failed run still reports the session created before the provider error')
+adoptOptions.rejectRunDone = null
+const adoptSecond = await adoptHost.tools.get('opencode_run').execute(
+  { lane: 'adopt-resume', prompt: 'second continues the session', model: DSF },
+  { agent: AD, signal: new AbortController().signal },
+)
+const adoptSpawns = adoptHost.spawns.filter(spec => spec.argv[1] === 'run')
+assert.equal(adoptSpawns.length, 2)
+assert.equal(adoptSpawns[1].argv[adoptSpawns[1].argv.indexOf('--session') + 1], adoptSessionId)
+assert.equal(adoptSpawns[1].argv.includes('--title'), false)
+assert.equal(adoptSecond.output, 'adopted worker result')
+await [...adoptHost.jobRecords.values()].at(-1).settled
+await cleanupAdopt()
+adoptHost.restore()
+
+// jobs.start 在接收并启动 hooks 后抛错：必须取消任务且不得留下不可见 CLI。
+const lateJobHost = createHost({ manualRuns: true })
+const cleanupLateJob = await apply(lateJobHost.ctx, { ...config, discoverModels: false })
+const LJ = lateJobHost.agent('LJ')
+let lateJobHooks
+lateJobHost.jobs.start = (spec) => {
+  lateJobHooks = spec.run({ append() {}, updateProgress() {} })
+  throw new Error('registry rejected after hooks')
+}
+await assert.rejects(
+  lateJobHost.tools.get('opencode_run').execute(
+    { lane: 'late-job', prompt: 'must not spawn after failed registration', model: DSF },
+    { agent: LJ, signal: new AbortController().signal },
+  ),
+  error => /OpenCode 委派状态登记失败：registry rejected after hooks/.test(error.message),
+)
+assert.ok(lateJobHooks && typeof lateJobHooks.cancel === 'function')
+await lateJobHooks.done.catch(() => {})
+await tick()
+assert.equal(lateJobHost.spawns.length, 0, 'failed job registration after hooks starts no CLI')
+assert.equal(lateJobHost.runs.length, 0)
+await cleanupLateJob()
+lateJobHost.restore()
+
+// Agent 销毁释放限制、作用域命令与作用域工具覆盖，并拒绝后续直接入口。
+const disposeResourcesHost = createHost()
+const cleanupDisposeResources = await apply(disposeResourcesHost.ctx, { ...config, discoverModels: false })
+const DR_OFF = disposeResourcesHost.agent('DR-OFF')
+const DR_FORCE = disposeResourcesHost.agent('DR-FORCE')
+await disposeResourcesHost.command(DR_OFF, ' off')
+await disposeResourcesHost.command(DR_FORCE, ' model ' + KIMI)
+await disposeResourcesHost.command(DR_FORCE, ' force on')
+assert.equal(DR_OFF.restrictions.length, 1)
+assert.equal(DR_OFF.scopedCommands.size, 1)
+assert.equal(DR_FORCE.scopedCommands.size, 1)
+assert.equal(DR_FORCE.scopedTools.size, 1)
+disposeResourcesHost.handlers.get('agent/disposed')({ agent: DR_OFF })
+disposeResourcesHost.handlers.get('agent/disposed')({ agent: DR_FORCE })
+await tick()
+assert.equal(DR_OFF.restrictions.length, 0, 'agent disposal releases tools.restrict')
+assert.equal(DR_OFF.scopedCommands.size, 0, 'agent disposal releases scoped command')
+assert.equal(DR_FORCE.scopedCommands.size, 0)
+assert.equal(DR_FORCE.scopedTools.size, 0, 'agent disposal releases scoped tool override')
+assert.deepEqual(disposeResourcesHost.getAll(DR_OFF).map(entry => entry.name), TOOL_NAMES)
+await assert.rejects(
+  disposeResourcesHost.tools.get('opencode_run').execute(
+    { prompt: 'after agent disposed', model: DSF },
+    { agent: DR_OFF, signal: new AbortController().signal },
+  ),
+  error => /会话已销毁/.test(error.message),
+)
+await assert.rejects(
+  disposeResourcesHost.providers.get('opencode').start({
+    parent: DR_FORCE,
+    prompt: [{ type: 'text', text: 'after agent disposed' }],
+    cwd: WORK,
+    signal: new AbortController().signal,
+  }),
+  error => /会话已销毁/.test(error.message),
+)
+const disposedCommand = await disposeResourcesHost.command(DR_OFF, ' on')
+assert.equal(disposedCommand.kind, 'error')
+assert.match(disposedCommand.text, /会话已销毁/)
+assert.equal(disposeResourcesHost.spawns.length, 0)
+await cleanupDisposeResources()
+disposeResourcesHost.restore()
+
+// 卸载发生在状态命令等待异步 disposer 期间：中止转换、释放新旧资源且 cleanup 幂等。
+const unloadRaceHost = createHost()
+const cleanupUnloadRace = await apply(unloadRaceHost.ctx, { ...config, discoverModels: false })
+const UR = unloadRaceHost.agent('UR')
+const urCommands = UR.ctx.get('commands')
+const originalUrRegister = urCommands.register.bind(urCommands)
+let urGate = null
+let markUrDisposeStarted
+const urDisposeStarted = new Promise((resolve) => { markUrDisposeStarted = resolve })
+urCommands.register = (definition) => {
+  const dispose = originalUrRegister(definition)
+  return async () => {
+    if (urGate) {
+      markUrDisposeStarted()
+      await urGate
+    }
+    dispose()
+  }
+}
+result = await unloadRaceHost.command(UR, ' model ' + KIMI)
+assert.equal(result.kind, 'success')
+assert.equal(UR.scopedCommands.size, 1)
+let releaseUrGate
+urGate = new Promise((resolve) => { releaseUrGate = resolve })
+const pendingUrReturn = unloadRaceHost.command(UR, ' model ' + DSF)
+await urDisposeStarted
+const cleanupUrOne = cleanupUnloadRace()
+const cleanupUrTwo = cleanupUnloadRace()
+assert.equal(cleanupUrOne, cleanupUrTwo, 'concurrent unload calls share one cleanup promise')
+releaseUrGate()
+const interruptedUrCommand = await pendingUrReturn
+assert.equal(interruptedUrCommand.kind, 'error')
+assert.match(interruptedUrCommand.text, /插件已卸载/)
+await Promise.all([cleanupUrOne, cleanupUrTwo])
+assert.equal(UR.scopedCommands.size, 0)
+assert.equal(UR.scopedTools.size, 0)
+assert.equal(UR.restrictions.length, 0)
+assert.equal(unloadRaceHost.globalCommands.size, 0)
+assert.equal(unloadRaceHost.tools.size, 0)
+assert.equal(unloadRaceHost.providers.size, 0)
+assert.equal(unloadRaceHost.guards.size, 0)
+assert.equal(unloadRaceHost.handlers.size, 0)
+unloadRaceHost.restore()
+
+console.log('host tests passed: guidance, forced-delegation scoped override, model routing/scoped model enum, token totals/job payload, model catalog/visibility, per-model budgets, worker reuse, rotation/handoff fallback, lane FIFO, concurrency, cancellation, DSH job status/failure feedback, cleanup, Host reliability hardening')

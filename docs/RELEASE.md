@@ -2,6 +2,14 @@
 
 这份清单面向首次公开仓库与后续版本发布。插件运行本身不依赖 npm 包或本机 profile。
 
+## 版本号规则（2026-12-30 起）
+
+- 主前缀固定为 `v1.1.0-beta`，后缀为 `<YY>.<MM>.<DD>-<N>`；`package.json` 写不带 `v` 的当前版本 `1.1.0-beta.26.12.30-12`。`YY.MM.DD` 是本地自然日，`MM`/`DD` 补足两位；`N` 是当天第几轮修改（一轮反馈/一次发版计 1，不按文件数或提交数）。
+- 同一天后续修改序号 +1（如 `26.12.30-5 → 26.12.30-6`）；到了下一个自然日重置为 `-1`（如 `26.12.31-1`），即使仍在同一个会话窗口。旧式 `1.1.0-beta.4` 不参与自动计算。
+- 每次准备版本时运行 `npm run version:next`（`node scripts/version.mjs`）：读取 `package.json` 当前版本和本机当天日期，打印下一个版本号，不修改文件。把输出同步到 `package.json`、README 当前版本、CHANGELOG 新条目、`docs/DETAIL.md` 与 `docs/DISTRIBUTION.md`，历史 CHANGELOG 条目保持不变。
+- 全部测试通过后提交并推送发布提交，再运行 `npm run market:pin` 固定 `docs/market/index.json` 到新提交与版本，然后提交并推送索引更新；顺序反了会把索引指向不含新版本的旧提交。
+- DSH 用 `semver.gt` 判断更新。`30-N` 在单日修改达到 10 次时按字典序会排在 `30-9` 前面；若预计会超过 9 次，需要先改为固定宽度或其它排序方案。
+
 ## 1. 隐私与机器痕迹
 
 - 建议在清理完成后初始化全新的 `.git`，不要在旧工作副本历史上直接强推；历史里删掉的文件仍可被恢复。
@@ -31,7 +39,7 @@ npm test
 npm pack --dry-run --json
 ```
 
-- `npm test` 应通过 host、真实子进程超时、Client 兼容三套测试；新增缺陷先加回归断言。
+- `npm test` 应通过 host、真实子进程超时、Client 兼容、Client 界面、日期版本号五套测试；新增缺陷先加回归断言。
 - 检查 `package.json` 的 `files`、`exports`、`dsh.bundle.patch`、`dsh.client` 与 `cordis.patch.yml` 行 id 一致。
 - 发布前确认：MIT LICENSE 版权行归属正确、没有暗示官方/DeepSeek 背书的名称或商标、README 的安装路径占位符已说明、Release 附件来自干净的 `npm pack`。
 - 首次 push 后启用仓库的 Secret scanning / Dependabot（如可用），并检查 GitHub Actions 日志与 artifacts 不含本机路径或凭据。

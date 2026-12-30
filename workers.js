@@ -83,6 +83,38 @@ export function contextUsageFromTokens(tokens) {
   }
 }
 
+/** 所有已计量 step_finish 事件的累计 token 组成，默认全零。 */
+export function createUsageTotals() {
+  return {
+    input: 0,
+    output: 0,
+    reasoning: 0,
+    cacheRead: 0,
+    cacheWrite: 0,
+    total: 0,
+    steps: 0,
+  }
+}
+
+/**
+ * 将一次或一组用量累加到目标累计值中。五个类别互不重叠（input 不含缓存），
+ * total 始终由五类之和重新计算。缺少 steps 的单步用量按 1 步计。
+ */
+export function accumulateUsageTotals(target, usage) {
+  if (!target || !usage || typeof usage !== 'object') return target
+  target.input += count(usage.input)
+  target.output += count(usage.output)
+  target.reasoning += count(usage.reasoning)
+  target.cacheRead += count(usage.cacheRead)
+  target.cacheWrite += count(usage.cacheWrite)
+  const numericSteps = Number(usage.steps)
+  target.steps += Number.isFinite(numericSteps) && numericSteps > 0
+    ? Math.floor(numericSteps)
+    : 1
+  target.total = target.input + target.output + target.reasoning + target.cacheRead + target.cacheWrite
+  return target
+}
+
 /**
  * 解析 `opencode run --format json` 输出的 NDJSON。
  * 只有 assistant 文本会交给主模型；reasoning、工具事件与原始 JSON 永不进入
@@ -95,6 +127,7 @@ export function parseOpenCodeEvents(stdout) {
   const toolStates = new Map()
   let sessionId
   let usage = null
+  const usageTotals = createUsageTotals()
   let sawJson = false
   let stepsStarted = 0
   let stepsFinished = 0
@@ -131,7 +164,10 @@ export function parseOpenCodeEvents(stdout) {
     } else if (event.type === 'step_finish') {
       stepsFinished += 1
       const measured = contextUsageFromTokens(event.part?.tokens)
-      if (measured) usage = measured
+      if (measured) {
+        usage = measured
+        accumulateUsageTotals(usageTotals, measured)
+      }
     } else if (event.type === 'tool_use' || event.type === 'tool') {
       toolCallEvents += 1
       const part = event.part && typeof event.part === 'object' ? event.part : {}
@@ -160,6 +196,7 @@ export function parseOpenCodeEvents(stdout) {
     sawJson,
     sessionId,
     usage,
+    usageTotals,
     errors,
     text: texts.join('\n').trim(),
     activity: {
@@ -209,24 +246,43 @@ function retiredError() {
   return error
 }
 
-async function waitForTurn(previous, signal) {
-  if (!signal) return previous
-  if (signal.aborted) throw signal.reason ?? new Error('Aborted')
+async function waitForTurn(previous, signal, retireSignal) {
+  if (signal?.aborted) throw signal.reason ?? new Error('Aborted')
+  if (retireSignal?.aborted) throw retireSignal.reason ?? retiredError()
   await new Promise((resolve, reject) => {
     const onAbort = () => {
       cleanup()
       reject(signal.reason ?? new Error('Aborted'))
     }
-    const cleanup = () => signal.removeEventListener('abort', onAbort)
-    signal.addEventListener('abort', onAbort, { once: true })
+    const onRetire = () => {
+      cleanup()
+      reject(retireSignal.reason ?? retiredError())
+    }
+    const cleanup = () => {
+      signal?.removeEventListener('abort', onAbort)
+      retireSignal?.removeEventListener('abort', onRetire)
+    }
+    signal?.addEventListener('abort', onAbort, { once: true })
+    retireSignal?.addEventListener('abort', onRetire, { once: true })
     previous.then(() => {
       cleanup()
+      if (retireSignal?.aborted) {
+        reject(retireSignal.reason ?? retiredError())
+        return
+      }
       resolve()
     }, error => {
       cleanup()
       reject(error)
     })
   })
+}
+
+function retireWorker(worker) {
+  if (!worker || worker.retired) return
+  worker.retired = true
+  const controller = worker.retireController
+  if (controller && !controller.signal.aborted) controller.abort(retiredError())
 }
 
 export class WorkerPool {
@@ -264,6 +320,7 @@ export class WorkerPool {
         handoff: null,
         recent: [],
         retired: false,
+        retireController: new AbortController(),
         tail: Promise.resolve(),
       }
       group.set(key, worker)
@@ -330,9 +387,10 @@ export class WorkerPool {
     const previous = worker.tail
     let release
     const gate = new Promise((resolve) => { release = resolve })
-    worker.tail = previous.then(() => gate)
+    // 前一轮若意外 rejected，也不能毒化后续 FIFO。
+    worker.tail = previous.catch(() => {}).then(() => gate)
     try {
-      await waitForTurn(previous, signal)
+      await waitForTurn(previous, signal, worker.retireController?.signal)
       if (signal?.aborted) throw signal.reason ?? new Error('Aborted')
       if (worker.retired) throw retiredError()
       return await fn()
@@ -344,13 +402,13 @@ export class WorkerPool {
   retireAgent(agent) {
     const group = this.agents.get(agent)
     if (!group) return
-    for (const worker of group.values()) worker.retired = true
+    for (const worker of group.values()) retireWorker(worker)
     this.agents.delete(agent)
   }
 
   dispose() {
     for (const group of this.agents.values()) {
-      for (const worker of group.values()) worker.retired = true
+      for (const worker of group.values()) retireWorker(worker)
     }
     this.agents.clear()
   }

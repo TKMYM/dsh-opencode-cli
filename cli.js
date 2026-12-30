@@ -10,6 +10,7 @@
  */
 
 export const MAX_TIMER_MS = 2_147_483_647
+export const PROGRESS_POLL_MS = 100
 
 /** 归一化调用方或配置传入的超时。0 表示不限时。 */
 export function normalizeTimeoutMs(value, fallback = 0) {
@@ -47,7 +48,7 @@ function cliErrorMessage(command, error) {
 }
 
 /** 模型调用与短时工具探测共用的捕获式子进程原语。 */
-function startCaptured(ctx, { command, buildArgs, cwd, timeoutMs, maxOutputBytes, signal = new AbortController().signal }) {
+function startCaptured(ctx, { command, buildArgs, cwd, timeoutMs, maxOutputBytes, signal = new AbortController().signal, onStdout }) {
   const controller = new AbortController()
   const abort = () => controller.abort(signal.reason)
   if (signal.aborted) abort()
@@ -56,6 +57,7 @@ function startCaptured(ctx, { command, buildArgs, cwd, timeoutMs, maxOutputBytes
   const startedAt = Date.now()
   let timedOut = false
   let timer
+  let progressTimer
   if (timeoutMs > 0) {
     timer = setTimeout(() => {
       timedOut = true
@@ -106,6 +108,27 @@ function startCaptured(ctx, { command, buildArgs, cwd, timeoutMs, maxOutputBytes
       } catch (error) {
         throw cliErrorMessage(command, error)
       }
+      if (typeof onStdout === 'function' && child && child.collected && child.collected.stdout
+        && typeof child.collected.stdout.readFrom === 'function') {
+        let lastText = ''
+        let reading = false
+        progressTimer = setInterval(() => {
+          if (reading) return
+          reading = true
+          try {
+            const snapshot = child.collected.stdout.readFrom(0)
+            const text = typeof snapshot?.text === 'string' ? snapshot.text : ''
+            if (text && text !== lastText) {
+              lastText = text
+              try { onStdout(text, { lossy: Boolean(snapshot?.lossy) }) } catch (_) { /* progress callback failures must not break the CLI */ }
+            }
+          } catch (_) {
+            // 流式读取在进程退出瞬间可能失败；最终结果仍会在 done 后读取。
+          } finally {
+            reading = false
+          }
+        }, PROGRESS_POLL_MS)
+      }
       const outcome = await child.done
       const collected = readCollected()
       finishedAt = Date.now()
@@ -143,6 +166,7 @@ function startCaptured(ctx, { command, buildArgs, cwd, timeoutMs, maxOutputBytes
       throw wrapped
     } finally {
       if (timer !== undefined) clearTimeout(timer)
+      if (progressTimer !== undefined) clearInterval(progressTimer)
       signal.removeEventListener('abort', abort)
     }
   })()
@@ -160,7 +184,7 @@ function startCaptured(ctx, { command, buildArgs, cwd, timeoutMs, maxOutputBytes
 /** 启动一个 `opencode run` 客户端进程；`session` 用于续接已有 worker。 */
 export function startCli(ctx, {
   command, prompt, cwd, model, timeoutMs, maxOutputBytes, signal,
-  session, newSession = false, title,
+  session, newSession = false, title, onStdout,
 }) {
   const workingDirectory = typeof cwd === 'string' && cwd.trim() ? cwd : process.cwd()
   const captured = startCaptured(ctx, {
@@ -170,6 +194,7 @@ export function startCli(ctx, {
     timeoutMs,
     maxOutputBytes,
     signal,
+    onStdout,
   })
   return {
     result: captured.result.then(value => ({ ...value, cwd: workingDirectory })),

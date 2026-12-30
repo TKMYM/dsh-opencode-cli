@@ -17,6 +17,80 @@ window.__ModuleLoader__.load({
       overlay: 'var(--dsw-alias-bg-overlay, #ffffff)',
       surface: 'var(--dsw-alias-bg-layer-1, rgba(127,127,127,0.08))',
       brand: 'var(--dsw-alias-brand-primary, #2563eb)',
+      force: 'var(--dsw-alias-state-error-primary, #dc2626)',
+    }
+
+    const JOBS_CONTENT_SLOT = 'conversation.session.panel.activity.item.content'
+    const JOBS_CONTENT_KEY = 'background-jobs'
+    const TOKEN_RETRY_DELAYS = [200, 600, 1200, 2000]
+    const TOKEN_CATEGORIES = [
+      { key: 'input', label: '输入', color: '#3b82f6' },
+      { key: 'output', label: '输出', color: '#22c55e' },
+      { key: 'reasoning', label: '推理', color: '#a855f7' },
+      { key: 'cacheRead', label: '缓存读', color: '#14b8a6' },
+      { key: 'cacheWrite', label: '缓存写', color: '#f59e0b' },
+    ]
+    const TOKEN_RING_SIZE = 104
+    const TOKEN_RING_CENTER = TOKEN_RING_SIZE / 2
+    const TOKEN_RING_RADIUS = 38
+    const TOKEN_RING_STROKE = 18
+    const TOKEN_RING_CIRCUMFERENCE = 2 * Math.PI * TOKEN_RING_RADIUS
+    const TOKEN_RING_GAP = 1.8
+    const TOKEN_RING_ANIMATION_MS = 680
+    const TOKEN_RING_EASING = 'cubic-bezier(0.22, 1, 0.36, 1)'
+
+    function nonNegativeNumber(value) {
+      return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : 0
+    }
+
+    function tokenTotalOf(tokens) {
+      if (!tokens || typeof tokens !== 'object') return 0
+      return TOKEN_CATEGORIES.reduce((sum, category) => sum + nonNegativeNumber(tokens[category.key]), 0)
+    }
+
+    function formatCompactTokens(value) {
+      const count = Math.max(0, Number.isFinite(value) ? value : 0)
+      if (count < 1000) return String(Math.round(count))
+      if (count < 1000000) return (count / 1000).toFixed(1).replace(/\.0$/, '') + 'K'
+      if (count < 1000000000) return (count / 1000000).toFixed(1).replace(/\.0$/, '') + 'M'
+      return (count / 1000000000).toFixed(1).replace(/\.0$/, '') + 'B'
+    }
+
+    function formatFullTokens(value) {
+      const count = Math.max(0, Math.round(Number.isFinite(value) ? value : 0))
+      try { return count.toLocaleString() } catch (_) { return String(count) }
+    }
+
+    function stripAnsi(input) {
+      if (typeof input !== 'string') return ''
+      return input
+        .replace(/\u001b\][^\u0007]*(?:\u0007|\u001b\\)/g, '')
+        .replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, '')
+        .replace(/\u001b[@-_]/g, '')
+    }
+
+    function decodeJobTokens(jobs) {
+      const result = {}
+      if (!jobs || typeof jobs !== 'object' || Array.isArray(jobs)) return result
+      for (const jobId of Object.keys(jobs)) {
+        const pair = jobs[jobId]
+        if (!jobId || !Array.isArray(pair) || pair.length < 5) continue
+        const values = pair.slice(0, 5).map((value) => (typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null))
+        if (values.some((value) => value === null)) continue
+        const sum = values.reduce((total, value) => total + value, 0)
+        const total = typeof pair[5] === 'number' && Number.isFinite(pair[5]) && pair[5] >= 0 ? pair[5] : sum
+        const steps = typeof pair[6] === 'number' && Number.isFinite(pair[6]) && pair[6] >= 0 ? Math.floor(pair[6]) : 0
+        result[jobId] = {
+          input: values[0],
+          output: values[1],
+          reasoning: values[2],
+          cacheRead: values[3],
+          cacheWrite: values[4],
+          total,
+          steps,
+        }
+      }
+      return result
     }
 
     function errorMessage(error) {
@@ -76,12 +150,15 @@ window.__ModuleLoader__.load({
             includeDiscovered: payload.di === 1,
           }
         : null
+      const enabled = payload.e === 1
       return {
-        enabled: payload.e === 1,
+        enabled,
+        forceDelegate: enabled && payload.f === 1,
         model: selectedModel,
         models,
         visible,
         discovery,
+        jobTokens: decodeJobTokens(payload.ju),
       }
     }
 
@@ -182,6 +259,574 @@ window.__ModuleLoader__.load({
       lineHeight: '18px',
     }
 
+    function jobsSnapshotOf(getJobsSnapshot) {
+      if (typeof getJobsSnapshot !== 'function') return null
+      try {
+        const snapshot = getJobsSnapshot()
+        return snapshot && typeof snapshot === 'object' ? snapshot : null
+      } catch (_) {
+        return null
+      }
+    }
+
+    function findJobInSnapshot(snapshot, sessionId, itemId) {
+      if (!snapshot || !snapshot.rows || typeof snapshot.rows !== 'object') return null
+      const rows = snapshot.rows[sessionId] || snapshot.rows[String(sessionId)]
+      if (!Array.isArray(rows)) return null
+      const id = String(itemId)
+      return rows.find((job) => job && String(job.id) === id) || null
+    }
+
+    function observedViewOf(snapshot, itemId) {
+      if (!snapshot || !snapshot.observed || typeof snapshot.observed !== 'object') return null
+      const view = snapshot.observed[itemId] !== undefined ? snapshot.observed[itemId] : snapshot.observed[String(itemId)]
+      return view && typeof view === 'object' ? view : null
+    }
+
+    function jobIsLive(job) {
+      return Boolean(job && (job.status === 'running' || job.status === 'stopping'))
+    }
+
+    function jobIsObservable(job) {
+      if (!job) return false
+      if (jobIsLive(job)) return true
+      return Boolean(job.output && Number(job.output.total) > 0)
+    }
+
+    const REDUCED_MOTION_QUERY = '(prefers-reduced-motion: reduce)'
+
+    function readReducedMotion() {
+      try {
+        return typeof window !== 'undefined'
+          && typeof window.matchMedia === 'function'
+          && window.matchMedia(REDUCED_MOTION_QUERY).matches === true
+      } catch (_) {
+        return false
+      }
+    }
+
+    // 订阅系统减少动态效果偏好：页面打开期间切换设置也会立即更新已挂载组件。
+    function useReducedMotion() {
+      const [reducedMotion, setReducedMotion] = React.useState(readReducedMotion)
+      React.useEffect(() => {
+        if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return undefined
+        let media
+        try {
+          media = window.matchMedia(REDUCED_MOTION_QUERY)
+        } catch (_) {
+          return undefined
+        }
+        if (!media) return undefined
+        const update = () => setReducedMotion(media.matches === true)
+        update()
+        if (typeof media.addEventListener === 'function') {
+          media.addEventListener('change', update)
+          return () => {
+            try { media.removeEventListener('change', update) } catch (_) { /* ignore unsubscribe failure */ }
+          }
+        }
+        if (typeof media.addListener === 'function') {
+          media.addListener(update)
+          return () => {
+            try { media.removeListener(update) } catch (_) { /* ignore unsubscribe failure */ }
+          }
+        }
+        return undefined
+      }, [])
+      return reducedMotion
+    }
+
+    function JobContentCard(props) {
+      const sessionId = props.sessionId
+      const itemId = props.itemId
+      const callbacksRef = React.useRef({
+        getJobsSnapshot: props.getJobsSnapshot,
+        subscribeJobs: props.subscribeJobs,
+        observeJob: props.observeJob,
+        readJobTokens: props.readJobTokens,
+      })
+      callbacksRef.current = {
+        getJobsSnapshot: props.getJobsSnapshot,
+        subscribeJobs: props.subscribeJobs,
+        observeJob: props.observeJob,
+        readJobTokens: props.readJobTokens,
+      }
+
+      const [snapshot, setSnapshot] = React.useState(() => jobsSnapshotOf(callbacksRef.current.getJobsSnapshot))
+      const [tokensState, setTokensState] = React.useState(null)
+      const [copied, setCopied] = React.useState(false)
+      const [grown, setGrown] = React.useState(false)
+      const reducedMotion = useReducedMotion()
+      const grownKeyRef = React.useRef('')
+      const copyTimerRef = React.useRef(null)
+
+      React.useEffect(() => {
+        let active = true
+        const refresh = () => {
+          if (!active) return
+          setSnapshot(jobsSnapshotOf(callbacksRef.current.getJobsSnapshot))
+        }
+        refresh()
+        let unsubscribe
+        const subscribe = callbacksRef.current.subscribeJobs
+        if (typeof subscribe === 'function') {
+          try { unsubscribe = subscribe(refresh) } catch (_) { unsubscribe = undefined }
+        }
+        return () => {
+          active = false
+          if (typeof unsubscribe === 'function') {
+            try { unsubscribe() } catch (_) { /* ignore unsubscribe failure */ }
+          }
+          if (copyTimerRef.current !== null) {
+            clearTimeout(copyTimerRef.current)
+            copyTimerRef.current = null
+          }
+        }
+      }, [])
+
+      const job = findJobInSnapshot(snapshot, sessionId, itemId)
+      const view = observedViewOf(snapshot, itemId)
+      const observableJobId = job && jobIsObservable(job) ? job.id : undefined
+
+      React.useEffect(() => {
+        if (observableJobId === undefined) return undefined
+        const observe = callbacksRef.current.observeJob
+        if (typeof observe !== 'function') return undefined
+        let stop
+        try { stop = observe(sessionId, observableJobId) } catch (_) { stop = undefined }
+        return () => {
+          try {
+            if (typeof stop === 'function') stop()
+            else if (stop && typeof stop.dispose === 'function') stop.dispose()
+          } catch (_) { /* ignore observation cleanup failure */ }
+        }
+      }, [sessionId, observableJobId])
+
+      const isOpenCode = Boolean(job && job.kind === 'opencode')
+      const jobStatus = job ? job.status : null
+      const jobProgress = job && typeof job.progress === 'string' ? job.progress : null
+      const tokenKey = sessionId !== undefined && itemId !== undefined ? String(sessionId) + ':' + String(itemId) : ''
+
+      React.useEffect(() => {
+        if (!isOpenCode || !tokenKey) {
+          setTokensState((previous) => (previous === null ? previous : null))
+          return undefined
+        }
+        let cancelled = false
+        let timers = []
+        const clearTimers = () => {
+          for (const timer of timers) clearTimeout(timer)
+          timers = []
+        }
+        const finish = (usage) => {
+          if (cancelled) return
+          clearTimers()
+          setTokensState({ key: tokenKey, usage })
+        }
+        const attempt = () => {
+          if (cancelled) return
+          const read = callbacksRef.current.readJobTokens
+          if (typeof read !== 'function') return
+          let pending
+          try { pending = read(sessionId) } catch (_) { pending = undefined }
+          Promise.resolve(pending).then((map) => {
+            if (cancelled) return
+            if (!map || typeof map !== 'object') return
+            const entry = map[itemId] !== undefined ? map[itemId] : map[String(itemId)]
+            if (entry && typeof entry === 'object') finish(entry)
+          }, () => { /* keep terminal output visible while retrying token data */ })
+        }
+        attempt()
+        for (const delay of TOKEN_RETRY_DELAYS) {
+          timers.push(setTimeout(attempt, delay))
+        }
+        return () => {
+          cancelled = true
+          clearTimers()
+        }
+      }, [sessionId, itemId, tokenKey, isOpenCode, jobStatus, jobProgress])
+
+      const usage = isOpenCode && tokensState && tokensState.key === tokenKey ? tokensState.usage : null
+      const total = tokenTotalOf(usage)
+      const hasTokenData = Boolean(usage) && total > 0
+      const ringRevealed = hasTokenData && (reducedMotion || (grown && grownKeyRef.current === tokenKey))
+
+      React.useEffect(() => {
+        if (!hasTokenData) {
+          grownKeyRef.current = ''
+          setGrown(false)
+          return undefined
+        }
+        if (reducedMotion) {
+          grownKeyRef.current = tokenKey
+          setGrown(true)
+          return undefined
+        }
+        if (grownKeyRef.current === tokenKey) return undefined
+        setGrown(false)
+        let cancelled = false
+        let frameId
+        let timer
+        const grow = () => {
+          if (cancelled) return
+          grownKeyRef.current = tokenKey
+          setGrown(true)
+        }
+        if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
+          frameId = window.requestAnimationFrame(grow)
+        } else if (typeof requestAnimationFrame === 'function') {
+          frameId = requestAnimationFrame(grow)
+        } else {
+          timer = setTimeout(grow, 16)
+        }
+        return () => {
+          cancelled = true
+          if (frameId !== undefined) {
+            try {
+              if (typeof window !== 'undefined' && typeof window.cancelAnimationFrame === 'function') window.cancelAnimationFrame(frameId)
+              else if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(frameId)
+            } catch (_) { /* ignore animation cancellation failure */ }
+          }
+          if (timer !== undefined) clearTimeout(timer)
+        }
+      }, [hasTokenData, tokenKey, reducedMotion])
+
+      if (!snapshot || !job) return null
+
+      const copyLabel = () => {
+        const label = typeof job.label === 'string' ? job.label : ''
+        if (!label) return
+        const clipboard = (typeof window !== 'undefined' && window.navigator && window.navigator.clipboard)
+          || (typeof navigator !== 'undefined' && navigator && navigator.clipboard)
+          || null
+        if (!clipboard || typeof clipboard.writeText !== 'function') return
+        let pending
+        try { pending = clipboard.writeText(label) } catch (_) { pending = undefined }
+        Promise.resolve(pending).then(() => {
+          setCopied(true)
+          if (copyTimerRef.current !== null) clearTimeout(copyTimerRef.current)
+          copyTimerRef.current = setTimeout(() => {
+            copyTimerRef.current = null
+            setCopied(false)
+          }, 1500)
+        }, () => { /* clipboard write failed */ })
+      }
+
+      const text = stripAnsi(view && typeof view.text === 'string' ? view.text : '')
+      const gapBefore = Boolean(view && view.gapBefore)
+      const streamError = view && view.error !== undefined && view.error !== null ? String(view.error) : null
+      const noticeBase = {
+        padding: '6px 10px',
+        fontSize: '11.5px',
+        lineHeight: '16px',
+        borderBottom: '1px solid var(--dsw-alias-border-l1, rgba(128,128,128,0.22))',
+        color: 'var(--dsw-alias-label-secondary, #9ca3af)',
+      }
+      const gapNotice = gapBefore
+        ? React.createElement('div', {
+            key: 'gap',
+            role: 'status',
+            'data-opencode-job-gap': '',
+            style: noticeBase,
+          }, '输出流存在缺口，以下为已保留的输出。')
+        : null
+      const errorNotice = streamError !== null
+        ? React.createElement('div', {
+            key: 'error',
+            role: 'alert',
+            'data-opencode-job-error': '',
+            style: Object.assign({}, noticeBase, { color: 'var(--dsw-alias-state-error-primary, #dc2626)' }),
+          }, '输出流错误：' + streamError)
+        : null
+
+      const header = React.createElement('div', {
+        key: 'header',
+        style: { display: 'flex', alignItems: 'flex-start', gap: '8px', padding: '9px 10px' },
+      },
+        React.createElement('div', {
+          'data-opencode-job-command': '',
+          style: {
+            flex: '1',
+            minWidth: 0,
+            fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
+            fontSize: '12px',
+            lineHeight: '18px',
+            color: 'var(--dsw-alias-label-secondary, #9ca3af)',
+            whiteSpace: 'pre-wrap',
+            wordBreak: 'break-word',
+          },
+        },
+          React.createElement('span', {
+            style: { color: 'var(--dsw-alias-label-tertiary, #6b7280)', marginRight: '4px', userSelect: 'none' },
+          }, '$'),
+          React.createElement('span', {
+            'data-opencode-job-label': '',
+            style: { color: 'var(--dsw-alias-label-primary, #e5e7eb)', fontWeight: 500 },
+          }, typeof job.label === 'string' ? job.label : '')
+        ),
+        React.createElement('button', {
+          type: 'button',
+          'data-opencode-job-copy': '',
+          onClick: copyLabel,
+          title: copied ? '已复制' : '复制',
+          'aria-label': copied ? '已复制' : '复制',
+          style: {
+            flex: 'none',
+            padding: '2px 7px',
+            borderRadius: '6px',
+            border: '1px solid var(--dsw-alias-border-l2, rgba(128,128,128,0.35))',
+            background: 'transparent',
+            color: copied ? 'var(--dsw-alias-state-success-primary, #22c55e)' : 'var(--dsw-alias-label-secondary, #9ca3af)',
+            font: 'inherit',
+            fontSize: '11px',
+            lineHeight: '16px',
+            cursor: 'pointer',
+          },
+        }, copied ? '已复制' : '复制')
+      )
+
+      const outputContent = text.length > 0
+        ? React.createElement('pre', {
+            'data-opencode-job-output': '',
+            style: {
+              margin: 0,
+              whiteSpace: 'pre-wrap',
+              wordBreak: 'break-word',
+              fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
+              fontSize: '12.5px',
+              lineHeight: '1.5',
+              color: 'var(--dsw-alias-label-primary, #e5e7eb)',
+            },
+          }, text)
+        : React.createElement('div', {
+            'data-opencode-job-empty': '',
+            style: { color: 'var(--dsw-alias-label-tertiary, #6b7280)', fontSize: '12px', fontStyle: 'italic' },
+          }, '（无输出）')
+
+      const leftColumn = React.createElement('div', {
+        key: 'terminal',
+        'data-opencode-job-terminal': '',
+        style: { flex: '1', minWidth: 0, display: 'flex', flexDirection: 'column' },
+      },
+        gapNotice,
+        errorNotice,
+        header,
+        React.createElement('div', {
+          key: 'divider',
+          style: { height: '1px', background: 'var(--dsw-alias-border-l1, rgba(128,128,128,0.22))' },
+        }),
+        React.createElement('div', {
+          key: 'output',
+          'data-opencode-job-output-area': '',
+          style: { padding: '9px 10px 10px', overflowY: 'auto', maxHeight: '288px', boxSizing: 'border-box' },
+        }, outputContent)
+      )
+
+      let chartColumn = null
+      if (isOpenCode) {
+        if (hasTokenData) {
+          const values = TOKEN_CATEGORIES.map((category) => ({
+            ...category,
+            value: nonNegativeNumber(usage[category.key]),
+          }))
+          const activeCount = values.filter((category) => category.value > 0).length
+          const gap = activeCount > 1 ? TOKEN_RING_GAP : 0
+          let offset = 0
+          const segments = values.map((category) => {
+            const rawLength = total > 0 ? (category.value / total) * TOKEN_RING_CIRCUMFERENCE : 0
+            const arcLength = category.value > 0 && ringRevealed ? Math.max(0.01, rawLength - gap) : 0
+            const dashOffset = -offset
+            offset += rawLength
+            const visible = ringRevealed && category.value > 0
+            return React.createElement('circle', {
+              key: category.key,
+              cx: TOKEN_RING_CENTER,
+              cy: TOKEN_RING_CENTER,
+              r: TOKEN_RING_RADIUS,
+              fill: 'none',
+              stroke: category.color,
+              strokeWidth: TOKEN_RING_STROKE,
+              strokeLinecap: 'butt',
+              'data-token-segment': category.key,
+              'data-token-segment-category': category.key,
+              'data-token-category': category.key,
+              style: {
+                strokeDasharray: `${arcLength} ${TOKEN_RING_CIRCUMFERENCE - arcLength}`,
+                strokeDashoffset: dashOffset,
+                opacity: visible ? 1 : 0,
+                transition: reducedMotion ? 'none' : `stroke-dasharray ${TOKEN_RING_ANIMATION_MS}ms ${TOKEN_RING_EASING}, stroke-dashoffset ${TOKEN_RING_ANIMATION_MS}ms ${TOKEN_RING_EASING}, opacity 260ms ease`,
+              },
+            })
+          })
+          const ring = React.createElement('svg', {
+            'data-token-ring': '',
+            viewBox: `0 0 ${TOKEN_RING_SIZE} ${TOKEN_RING_SIZE}`,
+            width: TOKEN_RING_SIZE,
+            height: TOKEN_RING_SIZE,
+            'aria-hidden': 'true',
+            style: {
+              display: 'block',
+              width: TOKEN_RING_SIZE + 'px',
+              height: TOKEN_RING_SIZE + 'px',
+              overflow: 'visible',
+            },
+          },
+            React.createElement('circle', {
+              key: 'track',
+              cx: TOKEN_RING_CENTER,
+              cy: TOKEN_RING_CENTER,
+              r: TOKEN_RING_RADIUS,
+              fill: 'none',
+              stroke: 'var(--dsw-alias-border-l1, rgba(255,255,255,0.14))',
+              strokeWidth: TOKEN_RING_STROKE,
+              'data-token-track': '',
+            }),
+            React.createElement('g', {
+              key: 'segments',
+              transform: `rotate(-90 ${TOKEN_RING_CENTER} ${TOKEN_RING_CENTER})`,
+            }, ...segments)
+          )
+          const ringChart = React.createElement('div', {
+            'data-token-chart': '',
+            'data-token-grown': ringRevealed ? 'true' : 'false',
+            role: 'img',
+            'aria-label': 'Token 构成：' + TOKEN_CATEGORIES.map((category) => (
+              category.label + ' ' + formatFullTokens(nonNegativeNumber(usage[category.key]))
+            )).join('，') + '；总 Token ' + formatFullTokens(total),
+            style: {
+              width: TOKEN_RING_SIZE + 'px',
+              height: TOKEN_RING_SIZE + 'px',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              flex: 'none',
+            },
+          }, ring)
+          const legend = React.createElement('div', {
+            'data-token-legend-list': '',
+            style: {
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '3px',
+              width: '100%',
+              boxSizing: 'border-box',
+              marginTop: 0,
+              paddingTop: 0,
+            },
+          }, ...TOKEN_CATEGORIES.map((category) => React.createElement('div', {
+            key: category.key,
+            'data-token-legend': category.key,
+            'data-token-legend-category': category.key,
+            'data-token-category': category.key,
+            style: {
+              display: 'flex',
+              alignItems: 'center',
+              gap: '5px',
+              fontSize: '10.5px',
+              lineHeight: '14px',
+              color: 'var(--dsw-alias-label-secondary, #9ca3af)',
+            },
+          },
+            React.createElement('span', {
+              'aria-hidden': 'true',
+              style: { width: '7px', height: '7px', borderRadius: '2px', background: category.color, flex: 'none' },
+            }),
+            React.createElement('span', { style: { flex: '1', minWidth: 0 } }, category.label),
+            React.createElement('span', {
+              'data-token-legend-value': category.key,
+              style: { fontVariantNumeric: 'tabular-nums', color: 'var(--dsw-alias-label-primary, #e5e7eb)' },
+            }, formatCompactTokens(nonNegativeNumber(usage[category.key])))
+          )))
+          const totalLine = React.createElement('div', {
+            'data-token-total': String(total),
+            style: {
+              marginTop: 0,
+              marginBottom: '4px',
+              textAlign: 'left',
+              fontSize: '10.5px',
+              lineHeight: '14px',
+              fontWeight: 600,
+              color: 'var(--dsw-alias-label-primary, #e5e7eb)',
+              whiteSpace: 'nowrap',
+            },
+          }, '总 Token ' + formatFullTokens(total))
+          const details = React.createElement('div', {
+            key: 'details',
+            'data-opencode-token-details': '',
+            style: {
+              flex: '1 1 112px',
+              minWidth: 0,
+            },
+          }, totalLine, legend)
+          chartColumn = React.createElement('div', {
+            key: 'tokens',
+            'data-opencode-token-column': '',
+            'data-opencode-token-state': 'ready',
+            style: {
+              flex: 'none',
+              width: '100%',
+              boxSizing: 'border-box',
+              borderTop: '1px solid var(--dsw-alias-border-l1, rgba(128,128,128,0.22))',
+              padding: '10px 10px 9px',
+              display: 'flex',
+              flexDirection: 'row',
+              flexWrap: 'wrap',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: '10px',
+            },
+          },
+            ringChart,
+            details
+          )
+        } else {
+          chartColumn = React.createElement('div', {
+            key: 'tokens',
+            'data-opencode-token-column': '',
+            'data-opencode-token-state': 'empty',
+            style: {
+              flex: 'none',
+              width: '100%',
+              boxSizing: 'border-box',
+              borderTop: '1px solid var(--dsw-alias-border-l1, rgba(128,128,128,0.22))',
+              padding: '12px 10px',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+            },
+          }, React.createElement('div', {
+            'data-opencode-token-placeholder': '',
+            'data-token-placeholder': '',
+            style: {
+              textAlign: 'center',
+              fontSize: '11px',
+              lineHeight: '16px',
+              color: 'var(--dsw-alias-label-tertiary, #6b7280)',
+            },
+          }, '暂无 Token 明细'))
+        }
+      }
+
+      return React.createElement('div', {
+        'data-job-output-panel': itemId,
+        'data-opencode-job-panel': '',
+        style: {
+          margin: '0 6px 6px',
+          boxSizing: 'border-box',
+          display: 'flex',
+          flexDirection: 'column',
+          alignItems: 'stretch',
+          minWidth: 0,
+          borderRadius: 'var(--dsw-radius-lg, 10px)',
+          overflow: 'hidden',
+          border: '1px solid var(--dsw-alias-border-l1, rgba(128,128,128,0.25))',
+          background: 'var(--dsw-alias-markdown-code-block, #1e1e1e)',
+          color: 'var(--dsw-alias-label-primary, #e5e7eb)',
+          fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
+        },
+      }, leftColumn, chartColumn)
+    }
+
     function OpenCodeControl(props) {
       const sessionId = props.sessionId
       const getCommands = props.getCommands
@@ -202,12 +847,14 @@ window.__ModuleLoader__.load({
       const [model, setModel] = React.useState(null)
       const [models, setModels] = React.useState([])
       const [visible, setVisible] = React.useState([])
+      const [forceDelegate, setForceDelegate] = React.useState(false)
       const [discovery, setDiscovery] = React.useState(null)
       const [busy, setBusy] = React.useState(null)
       const [error, setError] = React.useState(null)
       const [menuOpen, setMenuOpenState] = React.useState(initialUiRef.current.menuOpen)
       const [settingsOpen, setSettingsOpenState] = React.useState(initialUiRef.current.settingsOpen)
       const [menuStyle, setMenuStyleState] = React.useState(initialUiRef.current.menuStyle)
+      const reducedMotion = useReducedMotion()
 
       const saveUi = React.useCallback((patch) => {
         uiRef.current = Object.assign({}, uiRef.current, patch)
@@ -239,6 +886,7 @@ window.__ModuleLoader__.load({
         setModel(payload.model)
         setModels(payload.models)
         setVisible(payload.visible)
+        setForceDelegate(payload.forceDelegate === true)
         setDiscovery(payload.discovery || null)
         setError(null)
       }, [])
@@ -258,6 +906,7 @@ window.__ModuleLoader__.load({
           setMenuOpenState(false)
           setSettingsOpenState(false)
           setMenuStyleState({})
+          setForceDelegate(false)
           writeSessionUi(sessionId, uiRef.current)
         }
         setStatus('loading')
@@ -343,6 +992,7 @@ window.__ModuleLoader__.load({
             await runCommand(requireCommands(getCommands), sessionId, '/opencode ' + (next ? 'on' : 'off'))
             if (epochRef.current !== epoch) return
             setStatus(next ? 'on' : 'off')
+            if (!next) setForceDelegate(false)
             try {
               const fresh = await readState(requireCommands(getCommands), sessionId)
               if (epochRef.current === epoch) applyPayload(fresh)
@@ -356,6 +1006,32 @@ window.__ModuleLoader__.load({
           }
         })()
       }, [getCommands, sessionId, busy, status, error, load, applyPayload])
+
+      const toggleForceDelegate = React.useCallback(() => {
+        if (!sessionId || busy || status !== 'on') return
+        if (error !== null) { load(); return }
+        const next = !forceDelegate
+        const epoch = epochRef.current
+        setBusy('force')
+        setError(null)
+        ;(async () => {
+          try {
+            await runCommand(requireCommands(getCommands), sessionId, '/opencode force ' + (next ? 'on' : 'off'))
+            if (epochRef.current !== epoch) return
+            setForceDelegate(next)
+            try {
+              const fresh = await readState(requireCommands(getCommands), sessionId)
+              if (epochRef.current === epoch) applyPayload(fresh)
+            } catch (refreshError) {
+              if (epochRef.current === epoch) setError('已切换强制委派，但刷新状态失败：' + errorMessage(refreshError))
+            }
+          } catch (failure) {
+            if (epochRef.current === epoch) setError(errorMessage(failure))
+          } finally {
+            if (epochRef.current === epoch) setBusy(null)
+          }
+        })()
+      }, [getCommands, sessionId, busy, status, error, forceDelegate, load, applyPayload])
 
       const chooseModel = React.useCallback((id) => {
         if (!sessionId || busy || status === 'loading' || status === 'error') return
@@ -490,7 +1166,7 @@ window.__ModuleLoader__.load({
       let tip
       if (status === 'loading') tip = '正在读取当前会话的 OpenCode 开关与 CLI 调用模型…'
       else if (hasError || status === 'error') tip = (status === 'error' ? '读取 OpenCode 状态失败：' : 'OpenCode 操作失败：') + (error || '未知错误') + '。点击重试。'
-      else if (status === 'on') tip = 'OpenCode 已开启（仅当前会话）· CLI 模型：' + selectedLabel + '。点击关闭主模型的 CLI 调用；点右侧箭头选择调用模型。'
+      else if (status === 'on') tip = 'OpenCode 已开启（仅当前会话）· CLI 模型：' + selectedLabel + (forceDelegate ? ' · 强制委派已开启' : '') + '。点击关闭主模型的 CLI 调用；点右侧箭头选择调用模型或设置强制委派。'
       else tip = 'OpenCode 已关闭（仅当前会话）· 已选 CLI 模型：' + selectedLabel + '。点击允许主模型调用 CLI；点右侧箭头选择调用模型。'
 
       const mainStyle = Object.assign({}, pillBase, {
@@ -530,7 +1206,10 @@ window.__ModuleLoader__.load({
         React.createElement('div', { style: { minWidth: 0 } },
           React.createElement('div', { style: { display: 'flex', alignItems: 'center', gap: '6px' } },
             React.createElement('strong', { style: { fontSize: '14px', lineHeight: '20px', fontWeight: 600, color: COLORS.primary } }, 'OpenCode CLI'),
-            React.createElement('span', { style: { fontSize: '10px', lineHeight: '16px', padding: '0 5px', borderRadius: '999px', border: '1px solid ' + COLORS.border, color: COLORS.secondary } }, '外部')
+            React.createElement('span', { style: { fontSize: '10px', lineHeight: '16px', padding: '0 5px', borderRadius: '999px', border: '1px solid ' + COLORS.border, color: COLORS.secondary } }, '外部'),
+            enabled && forceDelegate
+              ? React.createElement('span', { 'data-opencode-force-badge': '', style: { fontSize: '10px', lineHeight: '16px', padding: '0 5px', borderRadius: '999px', border: '1px solid color-mix(in srgb, ' + COLORS.force + ' 45%, transparent)', background: 'color-mix(in srgb, ' + COLORS.force + ' 10%, transparent)', color: COLORS.force, fontWeight: 600 } }, '强制委派')
+              : null
           ),
           React.createElement('div', { style: { marginTop: '2px', fontSize: '12px', lineHeight: '17px', color: COLORS.secondary } }, '独立 CLI 进程 · 不继承 DSH 主对话历史；同 lane 复用自己的 OpenCode 会话')
         ),
@@ -556,7 +1235,7 @@ window.__ModuleLoader__.load({
       const errorNotice = hasError
         ? React.createElement('div', { key: 'error', role: 'alert', style: { marginTop: '10px', padding: '7px 8px', borderRadius: '7px', background: 'color-mix(in srgb, ' + COLORS.error + ' 9%, transparent)', color: COLORS.error, fontSize: '11.5px', lineHeight: '16px', wordBreak: 'break-word' } }, error)
         : null
-      const footer = React.createElement('div', { key: 'footer', style: { marginTop: '12px', paddingTop: '9px', borderTop: '1px solid ' + COLORS.subtle, fontSize: '11px', lineHeight: '16px', color: COLORS.secondary } }, '只切换 OpenCode CLI 的调用模型，不改变当前 DSH 主模型。同一 lane 会复用持久会话，达到上下文预算后自动交接。')
+      const footer = React.createElement('div', { key: 'footer', style: { marginTop: '12px', paddingTop: '9px', borderTop: '1px solid ' + COLORS.subtle, fontSize: '11px', lineHeight: '16px', color: COLORS.secondary } }, '只切换 OpenCode CLI 的调用模型与委派模式，不改变当前 DSH 主模型。强制委派开启时，用户提出 2 个及以上可同步步骤，模型必须立即开始委派。同一 lane 会复用持久会话，达到上下文预算后自动交接。')
       const smallButton = {
         type: 'button',
         style: Object.assign({}, pillBase, {
@@ -605,8 +1284,65 @@ window.__ModuleLoader__.load({
         }, discovery.error)
       }
 
+      const forceSection = enabled
+        ? React.createElement('button', {
+            key: 'force',
+            type: 'button',
+            role: 'switch',
+            'aria-checked': forceDelegate,
+            'data-opencode-force-delegate': '',
+            disabled: loading || busy !== null,
+            title: forceDelegate
+              ? '点击关闭强制委派；关闭后恢复按条件委派'
+              : '开启后，用户提出 2 个及以上可同步步骤时，模型必须立即开始委派',
+            onClick: toggleForceDelegate,
+            onMouseDown: (event) => event.preventDefault(),
+            style: {
+              display: 'flex', alignItems: 'center', gap: '9px', width: '100%',
+              boxSizing: 'border-box', marginBottom: '9px', padding: '8px 9px',
+              borderRadius: '9px',
+              border: '1px solid ' + (forceDelegate ? 'color-mix(in srgb, ' + COLORS.brand + ' 42%, transparent)' : COLORS.border),
+              background: forceDelegate ? 'color-mix(in srgb, ' + COLORS.brand + ' 8%, transparent)' : COLORS.surface,
+              color: COLORS.primary, textAlign: 'left', font: 'inherit',
+              cursor: loading || busy !== null ? 'default' : 'pointer',
+              opacity: busy === 'force' ? 0.6 : 1,
+            },
+          },
+          React.createElement('span', {
+            'aria-hidden': 'true',
+            'data-opencode-force-box': '',
+            style: {
+              width: '16px', height: '16px', flex: 'none', boxSizing: 'border-box',
+              borderRadius: '5px', display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+              border: '1.5px solid ' + (forceDelegate ? '#2563eb' : COLORS.border),
+              background: forceDelegate ? '#2563eb' : 'transparent',
+              color: '#ffffff',
+            },
+          }, forceDelegate
+            ? React.createElement('svg', {
+                'data-opencode-force-checkmark': '',
+                'aria-hidden': 'true',
+                width: '11', height: '11', viewBox: '0 0 12 12',
+                style: { display: 'block', flex: 'none' },
+              }, React.createElement('path', {
+                d: 'M2.2 6.2 L4.8 8.8 L9.8 3.2',
+                fill: 'none', stroke: '#ffffff', strokeWidth: '1.9',
+                strokeLinecap: 'round', strokeLinejoin: 'round',
+              }))
+            : null),
+          React.createElement('span', { style: { minWidth: 0, flex: '1', display: 'flex', flexDirection: 'column', gap: '2px' } },
+            React.createElement('span', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px' } },
+              React.createElement('span', { 'data-opencode-force-label': '', style: { fontSize: '12.5px', lineHeight: '17px', fontWeight: 600, color: COLORS.force } }, '强制委派'),
+              React.createElement('span', { 'data-opencode-force-status': '', style: { flex: 'none', fontSize: '10.5px', lineHeight: '15px', fontWeight: 600, color: forceDelegate ? COLORS.brand : COLORS.secondary } }, forceDelegate ? '已开启' : '未开启')
+            ),
+            React.createElement('span', { style: { fontSize: '11px', lineHeight: '15.5px', color: COLORS.secondary } }, '用户提出 2 个及以上可同步步骤时，模型必须立即开始委派。')
+          )
+        )
+        : null
+
       const pickerChildren = [
         discoveryNotice,
+        forceSection,
         React.createElement('div', { key: 'section-row', style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', marginBottom: '6px' } },
           React.createElement('div', { key: 'section', style: { fontSize: '11px', lineHeight: '16px', fontWeight: 600, letterSpacing: '0.02em', color: COLORS.secondary } }, '主模型调用时使用的 CLI 模型'),
           React.createElement('button', Object.assign({}, smallButton, {
@@ -783,6 +1519,7 @@ window.__ModuleLoader__.load({
       return React.createElement('span', {
         'data-opencode-control': '',
         'data-status': status,
+        'data-force-delegate': forceDelegate ? 'on' : 'off',
         'data-model': model || '',
         style: { display: 'inline-flex', alignItems: 'center', position: 'relative' },
       },
@@ -812,7 +1549,7 @@ window.__ModuleLoader__.load({
         onClick: toggleMenu,
         onMouseDown: (event) => event.preventDefault(),
         style: caretStyle,
-      }, React.createElement('span', { 'aria-hidden': 'true', style: { fontSize: '10px', lineHeight: 1, transform: menuOpen ? 'rotate(180deg)' : 'none', transition: 'transform 120ms ease' } }, '▾')),
+      }, React.createElement('span', { 'aria-hidden': 'true', 'data-opencode-menu-caret': '', style: { fontSize: '10px', lineHeight: 1, transform: menuOpen ? 'rotate(180deg)' : 'none', transition: reducedMotion ? 'none' : 'transform 120ms ease' } }, '▾')),
       React.createElement('dialog', {
         ref: menuRef,
         id: MENU_ID,
@@ -850,6 +1587,65 @@ window.__ModuleLoader__.load({
           { name: SLOT, id: 'opencode-cli', order: 80 },
           (props) => React.createElement(OpenCodeControl, Object.assign({}, props, { getCommands }))
         ))
+
+        const readJobTokens = async (sessionId) => {
+          if (!sessionId) return {}
+          try {
+            const state = await readState(requireCommands(getCommands), sessionId)
+            return state && state.jobTokens && typeof state.jobTokens === 'object' ? state.jobTokens : {}
+          } catch (_) {
+            return {}
+          }
+        }
+
+        const registerJobsPanel = (scope, jobs) => {
+          if (!jobs || !jobs.state) return
+          const slots = (scope && scope.slots) || ctx.slots
+          if (!slots || typeof slots.inject !== 'function' || typeof slots.register !== 'function') return
+          slots.inject(JOBS_CONTENT_SLOT, () => slots.register({
+            name: JOBS_CONTENT_SLOT,
+            key: JOBS_CONTENT_KEY,
+            priority: -1,
+            inject: () => ({
+              getJobsSnapshot: () => {
+                try { return jobs.state.getSnapshot() } catch (_) { return undefined }
+              },
+              subscribeJobs: (listener) => {
+                try {
+                  if (typeof listener !== 'function' || typeof jobs.state.subscribe !== 'function') return () => {}
+                  const unsubscribe = jobs.state.subscribe(listener)
+                  return typeof unsubscribe === 'function' ? unsubscribe : () => {}
+                } catch (_) {
+                  return () => {}
+                }
+              },
+              observeJob: (sessionId, id) => {
+                try {
+                  if (typeof jobs.observe !== 'function') return () => {}
+                  const stop = jobs.observe(sessionId, id)
+                  return typeof stop === 'function' ? stop : () => {}
+                } catch (_) {
+                  return () => {}
+                }
+              },
+              readJobTokens,
+            }),
+          }, JobContentCard))
+        }
+
+        const resolveJobs = () => {
+          try { return ctx.get?.('jobs') } catch (_) { return undefined }
+        }
+        if (typeof ctx.inject === 'function') {
+          try {
+            ctx.inject(['jobs'], (scope) => {
+              const jobs = (scope && (scope.jobs || (typeof scope.get === 'function' ? scope.get('jobs') : undefined))) || resolveJobs()
+              registerJobsPanel(scope || ctx, jobs)
+            })
+          } catch (_) { /* jobs service not available on this runtime */ }
+        } else {
+          registerJobsPanel(ctx, resolveJobs())
+        }
       },
     }
   },

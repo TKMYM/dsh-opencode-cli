@@ -1,5 +1,86 @@
 # Changelog
 
+## 1.1.0-beta.26.12.30-12 — 2026-12-30
+
+### 真实窗口验收：窄栏卡片适配与 Token 遥测诊断
+
+- **窄栏布局修复**：真实 DSH Session 面板约 300px 宽，原“终端输出 + 固定 142px 右列”会挤压标题与输出。卡片改为全宽上下堆叠：输出区在上，Token 区在下；有数据时圆环与总值/图例并排并允许换行，空数据时显示全宽占位。`test/client-ui.test.mjs` 新增卡片方向、Token 区宽度和换行布局断言。
+- **Token 遥测诊断**：`/opencode doctor` 新增 Token 遥测行，报告最近 32 项缓存的条数、最近 jobId、总 Token 与步数，便于确认运行中的 Host 是否已发布 `ju`。
+- **多工作流派发与实测**：并行发出 `motion`、`telemetry`、`ux-review` 三条独立工作流并补派 `ring-smoke` 冒烟任务；真实窗口确认 Session 面板「后台任务」列出 5 条 `opencode_run` 委派并展开自定义卡片。Host 生命周期可靠性（WorkerPool FIFO 错误恢复、失败后会话续接、Agent 销毁资源释放、幂等卸载、模型发现并发合并）、运行中实时 Token 发布、`prefers-reduced-motion` 运行时订阅与可选 `onStdout` 已落地并由测试覆盖。
+- **验证**：`npm test` 五套件通过，`node --check` 与 `git diff --check` 通过；通过官方插件管理器短暂停用并重新启用 `include:opencode-cli` 完成 Host 重载，再用较轻的 `deepseek-v4.1-flash-fast` 运行 `ring-live` 委派，在真实 DSH 窗口展开后台任务卡片，确认真实 Token 圆环由扫入中间态过渡到完整 7,132 Token 五色圆环（输入 5.1K、输出 111、推理 118、缓存读 1.8K、缓存写 0），并保存 `docs/assets/token-ring-entering.png` 与 `docs/assets/token-ring-settled.png`。版本递增至 `1.1.0-beta.26.12.30-12`。
+
+## 1.1.0-beta.26.12.30-11 — 2026-12-30
+
+### 修复动效评审项：运行中实时 Token、减少动态效果订阅与入场语义
+
+- **运行中实时 Token**：`cli.js` 支持可选 `onStdout`，约每 100ms 读取运行中 CLI 的累积 stdout；`runWorkerTask` 解析已出现的 `step_finish.tokens` 并合并交接阶段用量，`launchDelegatedJob` 以 200ms 节流（尾部定时器防止丢最后一次）更新进度、写入最近 32 项 Token 映射并重发 `/opencode` 描述符，结算时再发布最终值。Client 读取 effect 新增任务进度依赖，运行中首次收到用量从占位播放入场，后续更新保持展开并平滑过渡弧长，解决“用量变化过渡在真实生命周期不可达”。
+- **减少动态效果闭环**：新增 `useReducedMotion()`，读取并订阅 `matchMedia('(prefers-reduced-motion: reduce)')` 的 `change`（含旧 `addListener` 回退），同时驱动圆环与菜单箭头。开启时圆环首帧即完整显示、不调度 `requestAnimationFrame`、transition 为 `none`，已挂载组件随偏好立即更新且关闭后不重播入场；菜单箭头也不做旋转过渡。
+- **文档与语义校正**：统一说明入场是五段在各自起点同时生长（并非单段从 12 点连续扫入）、每次展开挂载都会重播，数字在过渡开始时即显示目标值而圆环随后追赶；补充实时发布粒度、节流及自动交接阶段边界。README 中英文、DETAIL 与 `docs/ANIMATION-REVIEW.md` 同步更新。
+- **验证**：`test/host.test.mjs` 增加运行中任务（不改变 `running` 状态、仅发 `step_finish` 并等待轮询/节流）在描述符 `ju` 与进度中实时看到累计值并保留最终值；`test/client-ui.test.mjs` 增加运行中只靠进度变化触发重读/过渡、减少动态效果首帧完整且零 rAF/`transition:none`、运行时偏好切换、监听释放及菜单箭头测试。`npm test` 五套件通过；桌面窗口目视与主题对比度验收仍列为发布前人工项。
+- **版本**：按日期规则递增为 `1.1.0-beta.26.12.30-11`。
+
+## 1.1.0-beta.26.12.30-10 — 2026-12-30
+
+### 固化委派防复发规则到工具 guidance 与参数说明
+
+- **质量门槛**：普通与强制 `opencode_run` guidance 均附加 `QUALITY & RECOVERY`：只回复确认语、要求复述任务、或只审查但没有实际修改属于未完成；不接受结果、不继续追问同一个持久 lane，改为在全新 lowercase lane 用更短声明式任务书重试一次（第一步动作、允许文件、交付物、精确验证命令），并在报告前核验改动与测试。
+- **超时与启动恢复**：`timeoutMs` 参数说明和 guidance 给出按任务量分档：短检查 `60000–180000`、聚焦实现 `600000–1200000`、真正长任务省略或 `0`；不把短超时用于宽泛探索。OpenCode 会话建立前失败（spawn，或早期非零退出且无 sessionId/无事件）换新 lane 同任务重试一次；超时则缩小/拆分范围或提高超时后重试，不原样重复。
+- **选型补充**：复杂实现或研究优先选择有能力的可见模型，避免自动选最便宜模型；简单机械任务仍优先轻量模型。
+- **Windows 启动建议**：README 配置表说明若 `.cmd` shim 导致早期启动失败，可将 `command` 直接设为 `opencode-cli.exe` 绝对路径绕过 shim。
+- **验证**：`test/host.test.mjs` 增加普通/强制 guidance 的防复发短语与 `timeoutMs` 参数说明断言；`npm test` 五套件通过。版本按日期规则递增到 `1.1.0-beta.26.12.30-10`；该版本已进入文档说明的“同日序号 ≥10 的 SemVer 排序边界”，市场索引自动版本比较仍需注意。
+
+## 1.1.0-beta.26.12.30-9 — 2026-12-30
+
+### 委派卡片 Token 图改为扁平粗圆环，并支持用量变化过渡
+
+- **圆环改版**：将展开卡片右侧的 Token 堆叠柱替换为 104×104 SVG 扁平粗圆环（半径 38px、环宽 18px、`strokeLinecap="butt"`、无渐变无阴影），底层绘制主题色轨道，五类 Token 按占比顺时针从顶部开始排布（输入 `#3b82f6`、输出 `#22c55e`、推理 `#a855f7`、缓存读 `#14b8a6`、缓存写 `#f59e0b`）。多段之间预留 1.8 弧长间隙，单类占满时显示完整圆环。
+- **动画**：首次展开时各段 `stroke-dasharray` 从 0 过渡到目标弧长，并伴随 260ms 透明度淡入；用量更新时保持已展开状态，`stroke-dasharray`/`stroke-dashoffset` 以 680ms `cubic-bezier(0.22, 1, 0.36, 1)` 平滑移动到新占比，不重置入场状态。`prefers-reduced-motion: reduce` 时跳过所有动画。完整“总 Token”数居中显示在圆环下方，其下是彩点图例与紧凑数值。
+- **测试与文档**：`test/client-ui.test.mjs` 改为验证 SVG 圆环尺寸、18px 环宽、扁平端点、五色、初始零弧长与 `grown=false`、rAF 后按占比计算的弧长与累计偏移（各段弧长 + 间隙等于圆周长）、总 Token、用量从 `[1200,800,300,250,50]` 更新到 `[1800,900,400,300,100]` 时 `grown` 保持 true 且输入段弧长按新占比变化并保留 680ms 过渡；非 opencode 回退、占位重试与观察生命周期继续覆盖。README 中英文、DETAIL、CHANGELOG 同步改为圆环说明；版本递增为 `1.1.0-beta.26.12.30-9`。
+
+## 1.1.0-beta.26.12.30-8 — 2026-12-30
+
+### 自查修复：空模型目录、回退校验与发布包完整性
+
+- **修复空模型目录生成非法 JSON Schema**：没有显式 `model/models` 且发现关闭/失败时，`visible=[]`，原先生成 `model: { enum: [] }`，违反 DSH 要求的非空 enum 校验并会使工具定义失效。现在 `visible` 为空时完全不生成 `model` 属性、`required` 仅保留 `['lane','prompt']`，guidance 说明使用 OpenCode CLI 默认模型；出现可见模型后自动使用带 enum 的定义。
+- **修复省略 `model` 绕过不可用校验**：仅一个可见模型时 `model` 可省略并回退活动模型，原实现跳过可见性与 `available` 校验；现在回退前同样检查活动模型在可见集合内且本机可用，不可用模型不会登记 job 或启动 CLI。
+- **修复发布包缺少版本脚本**：`package.json#files` 加入 `scripts/version.mjs`。实际 `npm pack` 解压后 `npm run version:next` 与 `npm test` 五套件均通过，避免发布包内脚本/测试因缺文件失败。
+- **Client 注册生命周期收紧**：`background-jobs` 内容 slot 在支持 `ctx.inject(['jobs'], ...)` 时只走动态注入回调，不使用会跨 jobs 服务重载残留的全局已注册布尔值；无 `ctx.inject` 的测试/旧运行时才回退 `ctx.get('jobs')`。
+- **版本提示**：`npm run version:next` 在同日序号达到 10 及以上时向 stderr 提示 DSH SemVer 字典序边界（`-10` 会排在 `-9` 前）；仍是格式本身限制，详见 DETAIL。
+- **文档说明**：明确运行中的任务是结算后获得 Token 图（运行中显示占位），Token 统计保留最近 32 个 job，超出的旧任务展开时显示占位；DETAIL 增加本次自查记录与真实 DSH 0.3/0.4 slot 兼容核验。
+- **验证**：`npm test` 五套件通过（新增空目录、单可见不可用回退、打包文件包含版本脚本断言）；从 `npm pack` 产物解压后复跑 `npm test` 与 `version:next` 通过；真实 DSH 0.4.0-rc.2 `ToolsService.register` 接受生成的带 enum 工具定义并渲染 guidance；真实 Client slot 检查确认本插件 `background-jobs` 占用者以 `priority:-1` 生效；DSH 0.3.0-rc.5 包源码确认已支持 slot priority、`background-jobs` 内容 slot 与 `ctx.jobs`。版本递增为 `1.1.0-beta.26.12.30-8`。
+
+## 1.1.0-beta.26.12.30-7 — 2026-12-30
+
+### 委派多模型路由、卡片 Token 构成图与红色强制委派
+
+- **多模型路由**：`opencode_run` 新增 `model` 参数。当前会话显示 2 个及以上模型时必填，枚举限制为当前 `visible` 模型，运行期再校验该模型可见且本机可用；仅 1 个可见模型时可省略并回退活动模型。所选模型只用于该次 CLI 调用/worker/job 标签/独立子进程，不修改活动模型；`delegate_to_opencode` 继续使用活动模型。
+- **选型指引**：全局与各 Agent scoped `opencode_run` 的描述/guidance 列出可见模型标签与 id，并要求按任务难度、能力、成本/延迟选择：简单机械工作优先轻量/便宜模型，不因最强模型是当前模型就全部交给它；若所有任务都很复杂且可见模型中只有一个能胜任，则全部交给该模型，但每个独立任务/工作流仍单独调用、使用不同 lane 启动独立 CLI 子进程，而不是一个 worker 包揽全部。scoped 覆盖按 `visible`/`forceDelegate` 重建；仅活动模型变化保留同一覆盖。
+- **Token 构成图**：Client 通过公开 keyed slot `conversation.session.panel.activity.item.content` / `background-jobs` 的 `priority:-1` 覆盖 DSH 0.4 展开卡片：左侧保留终端式输出与复制，右侧显示 OpenCode 同口径五类 Token 堆叠柱（输入 `#3b82f6`、输出 `#22c55e`、推理 `#a855f7`、缓存读 `#14b8a6`、缓存写 `#f59e0b`）、图例、紧凑数值与下方完整“总 Token”。柱体在展开挂载时用 620ms `cubic-bezier(0.22,1,0.36,1)` 从 0 向上生长到 84px（减少动态效果时跳过），缺失数据时显示占位并退避重试；非 `opencode` 后台任务仍渲染终端卡片但不显示图表。未引入 DSH 内部依赖或私有 Remote。
+- **Host Token 聚合**：`parseOpenCodeEvents` 在保留最后一步 `usage` 的同时跨全部 `step_finish.tokens` 累加 `usageTotals`（input/output/reasoning/cacheRead/cacheWrite/total/steps）；任务跨主调用与自动交接摘要调用累计，`terminal.tokenUsage` 输出。结算时按 jobId 记录最近 32 项统计并把 `ju: {jobId:[input,output,reasoning,cacheRead,cacheWrite,total,steps]}` 写入 `/opencode` 描述符，发布完成后再结算 job；发布失败不影响任务终态。
+- **样式**：子菜单“强制委派”四个字以及标题徽标改为红色（`var(--dsw-alias-state-error-primary, #dc2626)`），保留蓝底白勾的选中指示。
+- **验证**：`test/host.test.mjs` 增补多模型枚举/必填/隐藏与不可用拒绝、按任务选轻量模型且活动模型不变、同强模型多 lane 并发多进程、正常/强制路由指引、scoped 覆盖重建与隔离、多步/跨交接 Token 累计、`ju` 载荷与 32 项上限；`test/client-ui.test.mjs` 增补红色文案、覆盖槽位名称/key/priority、终端输出与复制、五类颜色与总数、0→84px 动画、非 opencode 回退、占位退避重试和卸载释放观察。`npm test` 五套件通过；两个独立 OpenCode 实现任务分别完成 Host 与 Client 改动，主线复核并补充注册幂等保护。
+- 版本按日期规则递增为 `1.1.0-beta.26.12.30-7`；README、DETAIL、DISTRIBUTION、RELEASE 与 locale 元数据同步。
+
+## 1.1.0-beta.26.12.30-6 — 2026-12-30
+
+### 强制委派模式（会话级）与作用域指引覆盖
+
+- **子菜单交互**：OpenCode 主开关开启时，`▾` 子菜单顶部新增“强制委派”开关（`role="switch"`、蓝底白勾、状态“已开启/未开启”），并在菜单标题显示强制委派标记；切换后菜单保持打开。主开关关闭时该功能隐藏并清除，重新打开后默认关闭。
+- **Host 状态与命令**：每个 Agent 新增 `forceDelegate`（默认 `false`，仅 `enabled` 时可开）；`/opencode` 描述符 payload 增加可选 `f:0|1`，`/opencode status`、命令描述与 `/opencode doctor` 显示对应状态；新增 `/opencode force [on|off|toggle|status]`。关闭主开关会同时清除强制委派；状态仍只保存在 live Host 内存中。
+- **强制委派指引**：强制委派开启时，仅对该 Agent 在 `agent.ctx` 作用域注册同名 `opencode_run` 覆盖（独立 guidance section `tool:opencode_run:force`），普通会话继续使用全局定义与按条件策略。覆盖后的工具描述与 guidance 明确要求：只要用户请求包含 **2 个及以上可同步步骤**（可在同一波并发/独立执行、无需互相等待的可操作步骤），模型必须在本回合立即开始委派（至少一个 `opencode_run`；独立工作流在同一 assistant 消息各发一个并各用不同 lowercase lane），不得先自行处理、直接回答或反问是否委派；单步骤、纯问答、严格串行步骤仍走普通条件策略，用户明确要求不委派可覆盖此模式。
+- **清理与隔离**：关闭强制委派、关闭主开关、Agent 销毁与插件卸载都会释放作用域工具覆盖；其他 Agent 不受影响。DSH 通过作用域工具遮蔽让模型只看到当前会话对应的指引；Host 不解析用户语义，也不在运行时拦截未委派的回答。
+- **验证**：`test/host.test.mjs` 增补强制委派状态、指引关键条款、模型切换保持、会话隔离、关闭主开关清除、非法状态与卸载清理断言；`test/client-ui.test.mjs` 覆盖仅在主开关开启时显示、切换后保持菜单打开、勾号/徽标/状态文本、关闭隐藏与重新开启默认关闭。`npm test` 五个套件通过；三个真实 `opencode_run` 瞬时任务（`instant-red`、`instant-blue`、`instant-green`）并行委派并分别返回 `INSTANT_RED_OK`、`INSTANT_BLUE_OK`、`INSTANT_GREEN_OK`。
+- 版本按日期规则递增为 `1.1.0-beta.26.12.30-6`；README、DETAIL、DISTRIBUTION 与 RELEASE 同步说明强制委派与当前版本。
+
+## 1.1.0-beta.26.12.30-5 — 2026-12-30
+
+### 版本号改为自然日日期后缀
+
+- 主版本前缀保留 `v1.1.0-beta`，后缀由 `beta.4` 改为 `<YY>.<MM>.<DD>-<N>`：`YY.MM.DD` 取本机自然日，`N` 为当天第几轮修改。2026-12-30 第 5 次修改即 `v1.1.0-beta.26.12.30-5`；同日下一轮为 `26.12.30-6`，跨到下一自然日后即使仍在同一个会话窗口，也重置为 `-1`。
+- 新增 `scripts/version.mjs` 与 `npm run version:next`：读取 `package.json` 当前日期版本和本机当天日期，同日序号 +1，跨日从 1 开始，只打印结果，不自动修改文件。主前缀从当前版本解析并保留；旧式 `1.1.0-beta.4` 须先人工迁移为日期格式。
+- 新增 `test/version.test.mjs`，覆盖同日递增、跨日重置、用户示例的 12 日 `-6` → 13 日 `-1`、跨月跨年、闰年、非法日期拒绝、包版本与 README 展示同步及 CLI 输出；`npm test` 现运行五个套件。
+- `package.json`、README 中英文版本规则与开发命令、`docs/DETAIL.md`、`docs/DISTRIBUTION.md`、`docs/RELEASE.md`、CI 语法检查同步更新。`docs/market/index.json` 保留上一次已推送版本的固定提交，待本次发布提交完成后再运行 `npm run market:pin`。
+
 ## 1.1.0-beta.4 — 2026-12-30
 
 ### 复选框可见勾号与界面状态跨模块求值保持
