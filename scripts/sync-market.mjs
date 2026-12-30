@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// Repin docs/market/index.json to the current commit, version and engines after a release commit.
-// Usage: npm run market:pin
+// 在发布提交之后，把 docs/market/index.json 重新固定到当前提交、版本与 engines 范围。
+// 用法：npm run market:pin
 import { execFileSync } from 'node:child_process'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'

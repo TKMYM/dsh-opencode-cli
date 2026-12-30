@@ -1,4 +1,4 @@
-// Deterministic local CLI fixture for timeout/exit tests. It never uses the network.
+// 用于超时/退出测试的确定性本地 CLI 替身。从不访问网络。
 const mode = process.argv[2]
 const sessionID = 'ses_fake_process'
 const emit = (type, part) => {

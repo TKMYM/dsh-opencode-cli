@@ -41,7 +41,7 @@ function createClientContext(services, remote) {
 const plugin = loadClientPlugin()
 assert.deepEqual([...plugin.inject], ['slots', 'remote'], 'static inject contains only names stable across DSH versions')
 
-// 0.4+ canonical colon key.
+// 0.4+ 规范的冒号键。
 {
   const commands = { list() {}, execute() {} }
   const host = createClientContext({ 'remote:commands': commands })
@@ -53,7 +53,7 @@ assert.deepEqual([...plugin.inject], ['slots', 'remote'], 'static inject contain
   assert.equal(element.props.getCommands(), commands)
 }
 
-// 0.3 dotted key remains readable without a version-specific static inject.
+// 0.3 的点号键仍可读取，无需针对版本的静态 inject。
 {
   const commands = { list() {}, execute() {} }
   const host = createClientContext({ 'remote.commands': commands })
@@ -61,7 +61,7 @@ assert.deepEqual([...plugin.inject], ['slots', 'remote'], 'static inject contain
   assert.equal(host.registered().component({ sessionId: 'ses_legacy' }).props.getCommands(), commands)
 }
 
-// A future runtime that moves the namespace still works through the base remote facade.
+// 未来运行时即使迁移命名空间，也可通过基础 remote 门面工作。
 {
   const commands = { list() {}, execute() {} }
   const host = createClientContext({}, { commands })
@@ -69,7 +69,7 @@ assert.deepEqual([...plugin.inject], ['slots', 'remote'], 'static inject contain
   assert.equal(host.registered().component({ sessionId: 'ses_fallback' }).props.getCommands(), commands)
 }
 
-// Missing service is resolved lazily, so retry can succeed after the runtime mounts it.
+// 缺少服务时惰性解析，因此运行时稍后挂载后重试可以成功。
 {
   const commands = { list() {}, execute() {} }
   const services = {}
@@ -81,7 +81,7 @@ assert.deepEqual([...plugin.inject], ['slots', 'remote'], 'static inject contain
   assert.equal(resolve(), commands)
 }
 
-// Discovery status is read from the descriptor and surfaces a retryable alert.
+// 从描述符读取发现状态，并暴露可重试的提示。
 assert.match(source, /data-opencode-discovery': 'failed'/)
 assert.match(source, /data-opencode-discovery-retry/)
 assert.match(source, /'\/opencode refresh'/)

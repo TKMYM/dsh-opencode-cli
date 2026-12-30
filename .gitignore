@@ -1,10 +1,10 @@
-# Dependencies and generated artifacts (the plugin itself has zero runtime dependencies)
+# 依赖与生成产物（插件本身没有运行时依赖）
 node_modules/
 coverage/
 *.tgz
 *.log
 
-# Local environment and editor files
+# 本地环境与编辑器文件
 .env*
 *.pem
 *.key

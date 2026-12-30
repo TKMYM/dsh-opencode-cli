@@ -1,17 +1,17 @@
 /**
- * OpenCode bridge + per-session user controls.
+ * OpenCode 桥接与会话级用户控制。
  *
- * One Host plugin owns live session state so tools, the external subagent
- * provider and human commands can never disagree about the CLI model:
- *   - `opencode_run` and `delegate_to_opencode` read the receiving Agent's
- *     selected model at call time (the user's menu selection is authoritative).
- *   - `/opencode on|off|status|toggle|model <id>|doctor` is the session-authorized
- *     control/diagnostic channel used by the input-bar button and submenu.
- *   - Non-default Agents get a scoped `/opencode` registration whose versioned
- *     `definitionId` carries {enabled, model, catalog}. The Web Client recovers
- *     it from the pure `commands.list(agent)` read without writing session logs.
+ * 由同一个 Host 插件持有实时会话状态，确保工具、外部子代理 provider 与
+ * 人工命令对 CLI 调用模型的认知始终一致：
+ *   - `opencode_run` 与 `delegate_to_opencode` 在调用时读取接收方 Agent 当前
+ *     选中的模型（用户在菜单里的选择是权威来源）。
+ *   - `/opencode`（开关、模型、显示集合、刷新、诊断等）是输入栏按钮与次级
+ *     菜单使用的、按会话授权的控制与诊断通道。
+ *   - 非默认状态的 Agent 会获得作用域内的 `/opencode` 注册，其带版本的
+ *     `definitionId` 携带 {enabled, model, catalog}。Web Client 从纯读取的
+ *     `commands.list(agent)` 恢复状态，不写会话日志。
  *
- * No private Remote namespace, generated codecs, or external npm imports.
+ * 不使用私有 Remote 命名空间、生成式 codec 或外部 npm 依赖。
  */
 
 import { resolve } from 'node:path'
@@ -56,16 +56,15 @@ const HOST_CONTRACT = Object.freeze([
   ['workingDirectory', 'get'],
 ])
 
-/** Capability probe used before activation; names are diagnostics, never version checks. */
+/** 激活前使用的能力探测；名称只用于诊断，不做版本号判断。 */
 export function missingHostCapabilities(ctx) {
   return HOST_CONTRACT
     .filter(([service, method]) => typeof ctx?.[service]?.[method] !== 'function')
     .map(([service, method]) => `${service}.${method}`)
 }
 
-// Model-facing delegation policy. It is attached to opencode_run as tool
-// guidance, so DSH renders it only while the OpenCode tools are visible for the
-// current Agent; switching OpenCode off hides the tools and this policy together.
+// 面向模型的委派策略。它作为 tool guidance 附加到 opencode_run，DSH 只在当前
+// Agent 的 OpenCode 工具可见时渲染它；关闭 OpenCode 会同时隐藏工具与这份策略。
 const OFFLOAD_GUIDANCE = [
   'OpenCode delegation policy (active for this session — the plugin switch is ON). The switch grants permission to delegate directly without asking the user, but only when BOTH conditions hold: (a) the task is substantial enough that briefing a worker, waiting for it, and reviewing its result is worth the overhead; and (b) its deliverable and acceptance criteria are independently verifiable. If either condition fails, handle the task directly in the main model — in particular short questions, quick edits or lookups, and tasks requiring your own judgment, design, or security assessment. If the user explicitly asks for your own judgment or says not to delegate, handle it directly; that overrides this permission.',
   'STEP 1 — Decide honestly whether to delegate. Use OpenCode only for qualifying work. Do not hand off short questions, conversational answers, judgment calls, or tasks whose success you could not check from the returned deliverable. Do not force delegation just because the switch is on: handling a non-qualifying task directly is the expected route.',
@@ -82,7 +81,7 @@ class OpenCodeCancelledError extends Error {
   }
 }
 
-/** Structured terminal failure surfaced to DSH as a real tool error. */
+  /** 以真正工具错误的形式暴露给 DSH 的结构化终态失败。 */
 class OpenCodeDelegationError extends Error {
   constructor(terminal) {
     super(terminal.diagnostic, terminal.cause === undefined ? undefined : { cause: terminal.cause })
@@ -138,7 +137,7 @@ async function disposeSafely(disposer) {
   try {
     await disposer()
   } catch {
-    // Teardown is idempotent; one half must not strand the other.
+      // 清理是幂等的；两个资源中的任何一个都不能让另一个遗留下来。
   }
 }
 
@@ -213,7 +212,7 @@ export async function apply(ctx, rawConfig = {}) {
       discoveryRetryTimer = undefined
       if (!disposed) void discoverModels({ retry: true, republish: true })
     }, delay)
-    // Do not keep a CLI/test process alive only for a pending background retry.
+    // 不要为了等待后台重试而让 CLI 或测试进程保持存活。
     if (typeof discoveryRetryTimer?.unref === 'function') discoveryRetryTimer.unref()
   }
 
@@ -231,10 +230,9 @@ export async function apply(ctx, rawConfig = {}) {
     discovery.updatedAt = Date.now()
   }
 
-  // Optional capability discovery. Only model ids are read; no prompt or user
-  // data is sent. Failure never blocks plugin activation, and the UI still
-  // works while availability is unknown. A failed startup probe is retried in
-  // the background and can always be refreshed explicitly with /opencode refresh.
+  // 可选的模型发现。只读取模型 id，不发送 prompt 或用户数据。发现失败不会
+  // 阻塞插件激活，可用性未知时界面仍可使用。启动探测失败会在后台重试，
+  // 也可随时通过 /opencode refresh 显式刷新。
   async function discoverModels({ retry = true, republish = false } = {}) {
     if (config.discoverModels === false) return false
     if (discoveryFlight) return discoveryFlight
@@ -278,14 +276,13 @@ export async function apply(ctx, rawConfig = {}) {
     await discoverModels({ retry: true, republish: false })
   }
 
-  /** Non-default state only: @type {Map<object, {state:{enabled:boolean,model:string|undefined}, restrictDispose?:Function, commandDispose?:Function}>} */
+  /** 仅用于非默认状态：@type {Map<object, {state:{enabled:boolean,model:string|undefined}, restrictDispose?:Function, commandDispose?:Function}>} */
   const entries = new Map()
   const stateTails = new Map()
   const workers = new WorkerPool({ rotateAtTokens, rotateAtTokensByModel })
 
-  // Every tool/provider invocation is one tracked task, including time spent
-  // waiting in a worker's FIFO. Cancelling a task aborts its queue wait and any
-  // OpenCode CLI child it currently owns.
+  // 每次工具/provider 调用都是一个受跟踪任务，包括在 worker FIFO 中等待的
+  // 时间。取消任务会中止排队等待以及该任务当前持有的 OpenCode CLI 子进程。
   const activeTasks = new Map()
 
   function linkSignals(signals) {
@@ -430,7 +427,7 @@ export async function apply(ctx, rawConfig = {}) {
       } catch (error) {
         if (task.cancelReason) throw error instanceof OpenCodeCancelledError ? error : new OpenCodeCancelledError(task.cancelReason, error)
         if (task.signal.aborted) throw error
-        // Non-cancellation failure: a bounded mechanical handoff still rotates.
+      // 非取消类失败：经过有界机械摘要后仍可继续轮换。
       }
     }
     if (task.cancelReason) throw new OpenCodeCancelledError(task.cancelReason)
@@ -514,7 +511,7 @@ export async function apply(ctx, rawConfig = {}) {
   const commandsOf = (agent) => agent?.ctx?.get?.('commands')
   const sameIds = (left, right) => left.length === right.length && left.every((id, index) => id === right[index])
 
-  /** Keep catalog order, drop unknown ids, and never hide the active model. */
+  /** 保持目录顺序，丢弃未知 id，且绝不隐藏当前调用模型。 */
   function orderedVisible(requested, activeModel) {
     const wanted = new Set(Array.isArray(requested) ? requested : [])
     if (activeModel !== undefined) wanted.add(activeModel)
@@ -544,10 +541,9 @@ export async function apply(ctx, rawConfig = {}) {
   }
 
   /**
-   * Derive the single terminal truth for a task. Both the DSH job projection
-   * and the foreground tool/provider consume this same object. Process exits
-   * that did not produce a successful final answer are failures here even when
-   * cli.js returned a structured raw value instead of throwing.
+   * 为任务推导唯一的终态事实。DSH job 投影与前台工具/provider 消费同一个
+   * 对象。即使 cli.js 返回的是结构化原始值而不是抛错，未产生成功最终答案的
+   * 进程退出在这里也视为失败。
    */
   function finalizeTask(task, { value, error } = {}) {
     if (task.terminal) return task.terminal
@@ -767,7 +763,7 @@ export async function apply(ctx, rawConfig = {}) {
       const visible = new Set(ctx.tools.getAll(agent).map(tool => tool.name))
       visibility = `；opencode_run ${visible.has('opencode_run') ? '可用' : '已隐藏'}，delegate_to_opencode ${visible.has('delegate_to_opencode') ? '可用' : '已隐藏'}`
     } catch {
-      // Visibility is diagnostic detail; the state itself remains authoritative.
+      // 工具可见性只是诊断细节；状态本身仍是权威来源。
     }
     let discoveryNote = ''
     if (discovery.state === 'failed') discoveryNote = `；模型发现失败（${discovery.error}），可运行 /opencode refresh 重试`
@@ -788,10 +784,9 @@ export async function apply(ctx, rawConfig = {}) {
   }
 
   /**
-   * Replace the command descriptors after the model catalog changes. The
-   * client reads models from the effective `/opencode` descriptor, so the
-   * global default definition and every live non-default Agent shadow must be
-   * republished; otherwise the UI would keep showing the pre-refresh catalog.
+   * 模型目录变化后替换命令描述符。Client 从有效的 `/opencode` 描述符读取
+   * 模型目录，因此必须重新发布全局默认定义以及每个活跃非默认 Agent 的
+   * 作用域定义；否则界面会继续显示刷新前的目录。
    */
   async function republishCommandSurfaces() {
     if (disposed) return
@@ -822,7 +817,7 @@ export async function apply(ctx, rawConfig = {}) {
     }
   }
 
-  /** Serialize state transitions and compute each transition from the latest committed state. */
+  /** 串行化状态转换，并基于最新已提交状态计算每次转换。 */
   function setState(agent, update) {
     if (!agent) return Promise.reject(new Error('agent is required'))
     const previous = stateTails.get(agent) ?? Promise.resolve()
@@ -838,7 +833,7 @@ export async function apply(ctx, rawConfig = {}) {
     })
   }
 
-  /** Move one Agent to `next`, keeping guard, visible restriction and descriptor consistent. */
+  /** 把一个 Agent 迁移到 `next`，保持 guard、可见性限制与命令描述符一致。 */
   async function commitState(agent, next) {
     if (!agent) throw new Error('agent is required')
     const existing = entries.get(agent)
@@ -869,7 +864,7 @@ export async function apply(ctx, rawConfig = {}) {
       entry = { state: prev }
       entries.set(agent, entry)
     }
-    // Flip the in-memory state first: the monotonic guard reads it synchronously.
+    // 先翻转内存状态：单调 guard 会同步读取它。
     entry.state = normalized
     try {
       if (normalized.enabled && entry.restrictDispose !== undefined) {
@@ -890,7 +885,7 @@ export async function apply(ctx, rawConfig = {}) {
       }
       if (!normalized.enabled) cancelAgentTasks(agent, DISABLED_RUN_MESSAGE)
     } catch (error) {
-      // Best-effort rollback to the last committed state.
+      // 尽力回滚到上一次已提交状态。
       entry.state = prev
       if (!existing) {
         const dispose = entry.restrictDispose
@@ -916,7 +911,7 @@ export async function apply(ctx, rawConfig = {}) {
             }
           }
         } catch {
-          // Preserve the original failure; a later command or teardown can retry cleanup.
+        // 保留原始错误；后续命令或卸载流程可以再次尝试清理。
         }
       }
       throw error
@@ -924,11 +919,10 @@ export async function apply(ctx, rawConfig = {}) {
   }
 
   /**
-   * Register one real delegation in DSH's background-job registry. The built-in
-   * Background Jobs UI subscribes to this registry, so running, completed and
-   * failed delegations are visible to the user without duplicating result text
-   * in the model conversation. `launch` runs only after the registry accepts
-   * the job; a full/corrupt registry therefore cannot leave an invisible CLI.
+   * 在 DSH 后台任务注册表中登记一次真实委派。内置 Background Jobs 界面订阅
+   * 该注册表，因此运行中、已完成与失败的委派对用户可见，且不会在模型对话
+   * 中重复结果文本。`launch` 只在注册表接受任务后执行；因此注册表已满或
+   * 损坏时也不会留下不可见的 CLI。
    */
   function launchDelegatedJob(agent, { lane, model, background = false }, launch) {
     let task
@@ -980,17 +974,16 @@ export async function apply(ctx, rawConfig = {}) {
       throw new Error(`OpenCode 委派状态登记失败：${errorMessage(error)}`, { cause: error })
     }
     if (task) task.jobId = jobId
-    // DSH's built-in job tools deliver a completion notice for every settled
-    // job nobody waited on. This foreground promise is our wait: keeping it
-    // registered marks the settlement as already collected and prevents a
-    // duplicate model turn. It has the same ~24.8-day technical timer ceiling
-    // as a CLI timeout; normal completion, cancellation or owner disposal settles it.
+    // DSH 内置任务工具会为每个结算时无人等待的任务投递完成通知。这个前台
+    // promise 就是我们的等待：保持已登记会把结算标记为已收集，避免重复的
+    // 模型回合。它与 CLI 超时共享约 24.8 天的技术计时上限；正常完成、取消
+    // 或所有者销毁都会让它结算。
     try {
       const collected = ctx.jobs.wait(jobId, MAX_JOB_WAIT_MS, agent.id)
       Promise.resolve(collected).catch(() => {})
     } catch {
-      // The job still has its durable lifecycle and UI projection. A failed
-      // waiter registration only loses suppression of the optional notice.
+      // 任务仍保留完整的生命周期与界面投影。等待者登记失败只会失去对可选
+      // 完成通知的抑制。
     }
     return { jobId, task }
   }
@@ -1135,20 +1128,19 @@ export async function apply(ctx, rawConfig = {}) {
     }
   }
 
-  // 1. Monotonic session-local denial: old tool declarations and program calls
-  // both pass through here after pre-execute policy.
+  // 1. 单调的会话本地拒绝：旧的工具声明与程序调用都会在执行前策略之后经过这里。
   const guardDispose = toDisposer(ctx.tools.guard((exec) => {
     if (!exec || !DENIED_TOOL_SET.has(exec.name) || !exec.agent) return undefined
     if (getState(exec.agent).enabled) return undefined
     return DISABLED_MESSAGE
   }))
 
-  // 2. The global command carries the default state. Non-default Agents shadow
-  // it with the same name and a definitionId carrying their current state.
+  // 2. 全局命令承载默认状态。非默认 Agent 用同名注册覆盖它，definitionId
+  // 携带各自的当前状态。
   let commandDispose = toDisposer(ctx.commands.register(stateCommandDefinition(defaultState)))
 
-  // 3. Main-model tools. Model selection belongs to the user's input-bar menu;
-  // the model selects only a workstream lane, never the CLI model or timeout.
+  // 3. 主模型工具。模型选择属于用户的输入栏菜单；模型只选择工作流 lane，
+  // 绝不选择 CLI 模型或超时。
   const toolDispose = toDisposer(ctx.tools.register({
     name: 'opencode_run',
     description: 'Run one OpenCode execution worker on a separate model/account as a subprocess of this DSH main model. With the plugin switch ON, you have permission to delegate directly without asking only for substantive tasks that are worth the briefing, waiting, and review cost and whose deliverable and acceptance criteria are independently verifiable. Otherwise handle the task directly in the main model, especially short questions and judgment calls; an explicit user request for your own judgment or no delegation overrides this permission. Parallelize only genuinely independent qualifying workstreams: one qualifying lane is fine, and there is no requirement to maximize fan-out. The main model verifies key claims, edits, and tests before reporting. On failure or timeout, retry only when a retry is likely to help; otherwise fall back directly to handling the task. Apply the delegation policy in guidance. The same lane reuses one persistent OpenCode worker session with automatic context rotation and handoff. Returns bounded text output on success or a structured terminal failure diagnostic.',
@@ -1157,8 +1149,8 @@ export async function apply(ctx, rawConfig = {}) {
       text: OFFLOAD_GUIDANCE,
       retirement: 'The OpenCode delegation policy no longer applies because its tools are not available in this session.',
     },
-    // Calls are independent at the DSH layer; the worker pool serializes calls
-    // sharing a lane and runs different lanes concurrently.
+    // 在 DSH 层调用彼此独立；worker 池串行化共享 lane 的调用，并并发运行
+    // 不同 lane。
     isConcurrencySafe: () => true,
     parameters: {
       type: 'object',
@@ -1228,7 +1220,7 @@ export async function apply(ctx, rawConfig = {}) {
     },
   }))
 
-  // 4. External subagent provider reads the same per-parent selection.
+  // 4. 外部子代理 provider 读取同一份各父 Agent 的模型选择。
   const providerDispose = toDisposer(ctx.subagents.registerProvider({
     name: providerName,
     capabilities: { agentOptions: false, agentPreset: false, depthLimit: false },
@@ -1238,9 +1230,8 @@ export async function apply(ctx, rawConfig = {}) {
       if (!getState(request.parent).enabled) throw new Error(DISABLED_MESSAGE)
       const prompt = request.prompt.map(part => part.type === 'text' ? part.text : '').filter(Boolean).join('\n\n')
       if (!prompt.trim()) throw new Error('OpenCode 委派缺少文本 prompt。')
-      // DSH's external provider receives the model-authored description as
-      // `label`. It is the stable workstream name for persistent reuse here;
-      // unrelated background jobs should use distinct descriptions.
+      // DSH 外部 provider 把模型撰写的 description 作为 `label` 传入。这里
+      // 把它当作持久复用的稳定工作流名称；无关的后台任务应使用不同描述。
       const lane = normalizeLane(request.label ?? 'background')
       const model = getState(request.parent).model
       const parentCwd = request.parent?.session ? ctx.workingDirectory.get(request.parent.session) : undefined

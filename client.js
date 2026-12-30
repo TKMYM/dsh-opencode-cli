@@ -43,9 +43,9 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * Read the Host's authoritative per-session state from the effective
-     * `/opencode` descriptor. Definition ids beginning with STATE_TAG carry a
-     * versioned JSON payload; commands.list is a pure read and never logs.
+     * 从有效的 `/opencode` 描述符读取 Host 权威的会话级状态。
+     * 以 STATE_TAG 开头的 definitionId 携带带版本的 JSON 负载；
+     * commands.list 是纯读取，不写会话日志。
      */
     function decodeState(descriptor) {
       const id = descriptor && descriptor.definitionId
@@ -98,9 +98,8 @@ window.__ModuleLoader__.load({
       return execution.result.text || ''
     }
 
-    // DSH 0.3 uses dotted associated-service keys; 0.4+ canonicalizes them to
-    // colons. Resolve at call time so one artifact survives the rename and
-    // future namespace moves without pinning a version-specific static inject.
+    // DSH 0.3 使用点号形式的关联服务键，0.4+ 规范化为冒号键。调用时动态解析，
+    // 使同一份产物能跨过改名与后续命名空间迁移，而不写死某个版本的静态 inject。
     const REMOTE_COMMANDS_KEYS = ['remote:commands', 'remote.commands']
 
     function resolveRemoteCommands(ctx) {
@@ -188,8 +187,8 @@ window.__ModuleLoader__.load({
         return () => { epochRef.current += 1 }
       }, [load])
 
-      // Native <dialog>.show() puts the secondary menu in the top layer, so
-      // neither the composer's overflow nor its stacking context can clip it.
+      // 原生 <dialog>.show() 把次级菜单放入 top layer，因此不会被输入框的
+      // overflow 或层叠上下文裁剪。
       React.useEffect(() => {
         const dialog = menuRef.current
         if (!dialog) return
@@ -729,9 +728,8 @@ window.__ModuleLoader__.load({
     }
 
     return {
-      // Inject only stable base services. The associated commands service name
-      // changed between 0.3 and 0.4, so it is resolved per call instead of being
-      // pinned in static inject metadata.
+      // 只静态注入稳定的基础服务。关联命令服务的名称在 0.3 与 0.4 之间发生过
+      // 变化，因此改为每次调用时解析，而不固定进静态 inject 元数据。
       inject: ['slots', 'remote'],
       apply(ctx) {
         const getCommands = () => resolveRemoteCommands(ctx)

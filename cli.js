@@ -1,17 +1,17 @@
 /**
- * Run OpenCode CLI processes for the plugin.
+ * 运行本插件使用的 OpenCode CLI 进程。
  *
- * Timeout policy for model calls:
- *   - timeoutMs <= 0 (the default) installs NO timer. The CLI keeps running
- *     until it exits or the caller aborts exec.signal.
- *   - a positive timeoutMs is an explicit caller/config choice. Node timers
- *     cannot represent more than MAX_TIMER_MS, so larger positive values are
- *     clamped to that technical limit (about 24.8 days), never to 600 s.
+ * 模型调用的超时策略：
+ *   - timeoutMs <= 0（默认）时不安装任何计时器。CLI 会一直运行，
+ *     直到自然退出或调用方中止 exec.signal。
+ *   - 正数 timeoutMs 是调用方或配置的显式选择。Node 定时器无法表示
+ *     超过 MAX_TIMER_MS 的时长，因此更大的正数会按该技术上限截断
+ *     （约 24.8 天），绝不会截成 600 秒。
  */
 
 export const MAX_TIMER_MS = 2_147_483_647
 
-/** Normalize a caller/config timeout. Zero means unlimited. */
+/** 归一化调用方或配置传入的超时。0 表示不限时。 */
 export function normalizeTimeoutMs(value, fallback = 0) {
   if (value === undefined || value === null || value === '') return fallback
   const numeric = Number(value)
@@ -21,9 +21,9 @@ export function normalizeTimeoutMs(value, fallback = 0) {
 }
 
 /**
- * Build the CLI argument vector without a shell, so prompts are data.
- * Worker calls always request NDJSON so the plugin can read the real OpenCode
- * session id and token usage without exposing raw events to the main model.
+ * 不经过 shell 构建 CLI 参数向量，因此 prompt 只作为数据传递。
+ * worker 调用始终请求 NDJSON，使插件能读取真实的 OpenCode 会话 ID 与
+ * token 用量，而不向主模型暴露原始事件。
  */
 export function buildCliArgv(executable, prompt, model, { session, newSession = false, title } = {}) {
   const argv = [executable, 'run', '--format', 'json']
@@ -46,7 +46,7 @@ function cliErrorMessage(command, error) {
   )
 }
 
-/** Shared captured-process primitive for model runs and short utility probes. */
+/** 模型调用与短时工具探测共用的捕获式子进程原语。 */
 function startCaptured(ctx, { command, buildArgs, cwd, timeoutMs, maxOutputBytes, signal = new AbortController().signal }) {
   const controller = new AbortController()
   const abort = () => controller.abort(signal.reason)
@@ -122,8 +122,8 @@ function startCaptured(ctx, { command, buildArgs, cwd, timeoutMs, maxOutputBytes
         cliElapsedMs: finishedAt - childStartedAt,
       }
     } catch (error) {
-      // Preserve structured run facts even when resolution, spawning or
-      // waiting rejects (including a timer firing before the child exists).
+      // 即使解析可执行文件、启动进程或等待结果时抛错（包括子进程尚未创建
+      // 计时器就触发），也要保留结构化的运行事实。
       finishedAt = Date.now()
       const wrapped = error instanceof Error ? error : new Error(String(error))
       const detail = error && typeof error === 'object' ? error : {}
@@ -157,7 +157,7 @@ function startCaptured(ctx, { command, buildArgs, cwd, timeoutMs, maxOutputBytes
   }
 }
 
-/** Start one `opencode run` client process; `session` continues an existing worker. */
+/** 启动一个 `opencode run` 客户端进程；`session` 用于续接已有 worker。 */
 export function startCli(ctx, {
   command, prompt, cwd, model, timeoutMs, maxOutputBytes, signal,
   session, newSession = false, title,
@@ -178,15 +178,14 @@ export function startCli(ctx, {
 }
 
 /**
- * Run a short bounded utility command such as `--version` or `models` for
- * diagnostics/discovery. This is never used for model prompts.
+ * 运行 `--version` 或 `models` 等短时有界工具命令，用于诊断或模型发现。
+ * 该函数从不用于发送模型 prompt。
  */
 export async function runUtility(ctx, { command, args, timeoutMs = 8000, maxOutputBytes = 32000, signal }) {
   const captured = startCaptured(ctx, {
     command,
     buildArgs: executable => [executable, ...args],
-    // DSH's subprocess spec requires a concrete working directory even for
-    // short read-only utility probes.
+    // DSH 的子进程规格即使执行只读短探测也要求提供具体工作目录。
     cwd: process.cwd(),
     timeoutMs: normalizeTimeoutMs(timeoutMs, 8000),
     maxOutputBytes,

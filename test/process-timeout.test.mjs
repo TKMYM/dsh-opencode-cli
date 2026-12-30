@@ -111,7 +111,7 @@ async function start(subprocess, command, options = {}) {
   return { handle, controller }
 }
 
-// 1. A real child that never emits text is killed at the finite deadline and leaves no process behind.
+// 1. 真实子进程一直不输出文本时，会在有限截止时间被杀掉，且不留下进程。
 {
   const subprocess = createRealSubprocess()
   const { handle } = await start(subprocess, 'hang', { timeoutMs: 120 })
@@ -125,7 +125,7 @@ async function start(subprocess, command, options = {}) {
   assert.equal(await waitDead(subprocess.pids[0]), true, 'timed-out child pid is gone')
 }
 
-// 2. Real stdout/stderr accumulated before termination stay available for the host diagnostic.
+// 2. 终止前已累积的真实 stdout/stderr 会保留在 Host 诊断中。
 {
   const subprocess = createRealSubprocess()
   const { handle } = await start(subprocess, 'partial-hang', { timeoutMs: 140 })
@@ -146,7 +146,7 @@ async function start(subprocess, command, options = {}) {
   assert.equal(await waitDead(subprocess.pids[0]), true)
 }
 
-// 3. Normal exit 0 without text is reported as such, not as a timeout.
+// 3. 正常退出 0 且无文本会如实报告，不当作超时。
 {
   const subprocess = createRealSubprocess()
   const { handle } = await start(subprocess, 'empty', { timeoutMs: 1000 })
@@ -158,7 +158,7 @@ async function start(subprocess, command, options = {}) {
   assert.equal(parseOpenCodeEvents(raw.stdout).text, '')
 }
 
-// 4. Real nonzero exit and signal death preserve exit/signal and stderr facts.
+// 4. 真实非零退出与信号终止会保留 exit/signal 与 stderr 事实。
 {
   const subprocess = createRealSubprocess()
   const { handle } = await start(subprocess, 'exit7', { timeoutMs: 1000 })
@@ -175,8 +175,8 @@ async function start(subprocess, command, options = {}) {
   const raw = await handle.result
   assert.equal(raw.timedOut, false)
   assert.ok(raw.started)
-  // Windows reports a generic nonzero exit code (or null) after hard
-  // self-termination; POSIX reports signal=SIGKILL. Either way it is not success.
+// Windows 在硬性自我终止后可能报告通用非零退出码（或 null）；POSIX 报告
+// signal=SIGKILL。两者都不是成功。
   assert.ok(raw.exitCode === null || raw.exitCode !== 0)
   assert.ok(raw.signal === null || typeof raw.signal === 'string')
   assert.notEqual(raw.exitCode, 0)
@@ -184,7 +184,7 @@ async function start(subprocess, command, options = {}) {
   assert.equal(await waitDead(subprocess.pids[0]), true)
 }
 
-// 5. Normal success keeps the complete assistant text and exit facts.
+// 5. 正常成功保留完整的 assistant 文本与退出事实。
 {
   const subprocess = createRealSubprocess()
   const { handle } = await start(subprocess, 'success', { timeoutMs: 1000 })
@@ -195,7 +195,7 @@ async function start(subprocess, command, options = {}) {
   assert.equal(parseOpenCodeEvents(raw.stdout).text, 'FAKE_PROCESS_SUCCESS')
 }
 
-// 6. Omitted/zero timeout installs no plugin timer; caller cancellation still terminates promptly.
+// 6. 省略或为零的超时不安装插件计时器；调用方取消仍会及时终止进程。
 for (const timeoutMs of [undefined, 0]) {
   const subprocess = createRealSubprocess()
   const { handle, controller } = await start(subprocess, 'hang', timeoutMs === undefined ? {} : { timeoutMs })
@@ -214,7 +214,7 @@ for (const timeoutMs of [undefined, 0]) {
   assert.equal(await waitDead(subprocess.pids[0]), true)
 }
 
-// 7. Missing executable rejects with structured pre-spawn metadata and no child.
+// 7. 缺少可执行文件时以结构化的启动前元数据拒绝，且不创建子进程。
 {
   const subprocess = createRealSubprocess()
   const { handle } = await start(subprocess, 'missing-cli', { timeoutMs: 200 })

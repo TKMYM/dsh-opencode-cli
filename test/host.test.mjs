@@ -20,7 +20,7 @@ const STATE_TAG = '@local/dsh-opencode-cli/state/v2.'
 const DSF = 'opencode-go/deepseek-v4.1-flash'
 const KIMI = 'opencode-go/kimi-k3.1-pro'
 const TOOL_NAMES = ['read', 'bash', 'opencode_run', 'delegate_to_opencode', 'subagent']
-// Synthetic, machine-independent paths for the fake subprocess service.
+// 假子进程服务使用的合成、与机器无关的路径。
 const WORK = resolvePath('work')
 const EXE = resolvePath('bin', 'opencode')
 
@@ -308,7 +308,7 @@ function createHost(options = {}) {
   }
 }
 
-// --- timeout/argv pure functions -----------------------------------------
+// --- 超时/argv 纯函数 ----------------------------------------------------
 assert.equal(normalizeTimeoutMs(undefined, 0), 0)
 assert.equal(normalizeTimeoutMs('', 0), 0)
 assert.equal(normalizeTimeoutMs(0, 1234), 0)
@@ -336,7 +336,7 @@ function assertRunCall(argv, { model, prompt }) {
   assert.equal(argv.at(-1), prompt)
 }
 
-// --- worker protocol pure functions --------------------------------------
+// --- worker 协议纯函数 ---------------------------------------------------
 assert.equal(normalizeLane('  Research   Auth  '), 'research-auth')
 assert.equal(normalizeLane(''), 'general')
 assert.equal(normalizeLane(null), 'general')
@@ -387,7 +387,7 @@ assert.match(sampleSeededPrompt, /Current task:\ncontinue the checks$/)
 assert.equal(buildWorkerPrompt('plain task', null), 'plain task')
 assert.ok(MAX_HANDOFF_CHARS > 0)
 
-// --- unified Host plugin --------------------------------------------------
+// --- 统一的 Host 插件 ----------------------------------------------------
 const host = createHost()
 const config = {
   command: 'opencode', model: DSF, timeoutMs: 0, maxOutputBytes: 12000, discoverModels: false,
@@ -445,7 +445,7 @@ assert.match(mainTool.parameters.properties.lane.description, /use distinct lane
 assert.match(mainTool.parameters.properties.prompt.description, /keeps its own lane history/)
 assert.match(mainTool.parameters.properties.prompt.description, /does not see this conversation/)
 
-// Repo-owned provider/package metadata carries the same routing policy.
+// 仓库自有的 provider/package 元数据携带同一套路由策略。
 const packageMetadata = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
 assert.match(packageMetadata.description, /switch is ON/)
 assert.match(packageMetadata.description, /deliverable and acceptance criteria are independently verifiable/)
@@ -487,7 +487,7 @@ assert.deepEqual(state, {
 })
 assert.equal(A.scopedCommands.size, 0, 'default-state agent reads the global descriptor')
 
-// Tool call on default state uses configured default model and installs no timer.
+// 默认状态下的工具调用使用已配置的默认模型，且不安装计时器。
 let result = await host.tools.get('opencode_run').execute({ lane: 'research', prompt: '  hello  ' }, { agent: A, signal: new AbortController().signal })
 assert.equal(result.output, 'stub-output')
 assert.equal(result.timedOut, false)
@@ -510,7 +510,7 @@ assert.equal(firstJob.output, 'stub-output')
 assert.equal(firstJob.awaitedBeforeSettlement, true, 'foreground collection suppresses duplicate job notices')
 assert.ok(firstJob.progressHistory.some(line => line.includes('正在委派到 OpenCode CLI · research')))
 
-// Relative cwd is resolved from the Agent Session directory, not the Host process cwd.
+// 相对 cwd 按 Agent 会话目录解析，而不是 Host 进程的 cwd。
 result = await host.tools.get('opencode_run').execute(
   { lane: 'cwd-relative', prompt: 'relative cwd', cwd: 'nested/work' },
   { agent: A, signal: new AbortController().signal },
@@ -518,7 +518,7 @@ result = await host.tools.get('opencode_run').execute(
 assert.equal(host.spawns.at(-1).cwd, resolvePath(WORK, 'nested', 'work'))
 await [...host.jobRecords.values()].at(-1).settled
 
-// Explicit long timeout is preserved exactly, including values above the old 600 s cap.
+// 显式长超时会被原样保留，包括超过旧 600 秒上限的值。
 result = await host.tools.get('opencode_run').execute({ prompt: 'long', timeoutMs: 650000 }, { agent: A, signal: new AbortController().signal })
 assert.equal(result.timedOut, false)
 assert.deepEqual(host.delays, [650000])
@@ -533,7 +533,7 @@ const guard = [...host.guards][0]
 assert.equal(guard({ name: 'opencode_run', agent: A }), undefined)
 assert.equal(guard({ name: 'opencode_run', agent: B }), undefined)
 
-// OFF on A: hidden immediately, guard denies both old declarations, B stays on.
+// 关闭 A：两项工具立即隐藏，guard 拒绝旧的声明，B 保持开启。
 result = await host.command(A, ' off')
 assert.equal(result.kind, 'success')
 assert.match(result.text, /已关闭/)
@@ -550,8 +550,8 @@ state = decode(host.effective(A))
 assert.equal(state.e, 0); assert.equal(state.m, DSF)
 assert.equal(A.restrictions.length, 1); assert.equal(B.restrictions.length, 0)
 
-// The internal entry points enforce the same OFF state even when a caller
-// bypasses the visible-tool guard (or wins a race with the switch).
+// 即使调用方绕过可见工具 guard（或在开关竞态中胜出），内部入口也会强制执行
+// 同一关闭状态。
 const beforeOffAttempts = host.spawns.length
 await assert.rejects(
   host.tools.get('opencode_run').execute({ prompt: 'while off' }, { agent: A, signal: new AbortController().signal }),
@@ -563,13 +563,13 @@ await assert.rejects(
 )
 assert.equal(host.spawns.length, beforeOffAttempts, 'OFF starts no CLI through direct tool/provider entry points')
 
-// Idempotent OFF does not stack restrictions or override registrations.
+// 幂等的关闭不会叠加限制，也不会覆盖已有注册。
 result = await host.command(A, ' off')
 assert.equal(result.kind, 'success')
 assert.equal(A.restrictions.length, 1)
 assert.equal(A.scopedCommands.size, 1)
 
-// Choose Kimi while A is OFF: model changes without re-enabling or stacking restrictions.
+// A 关闭时选择 Kimi：模型改变，但不会重新启用 A 或叠加限制。
 result = await host.command(A, ' model ' + KIMI)
 assert.equal(result.kind, 'success')
 assert.match(result.text, /Kimi K3\.1 Pro/)
@@ -579,14 +579,14 @@ assert.equal(state.e, 0); assert.equal(state.m, KIMI)
 assert.equal(A.restrictions.length, 1)
 assert.equal(B.restrictions.length, 0)
 
-// Unknown model is rejected without mutating state; listing works.
+// 未知模型会被拒绝且不改变状态；列出模型仍可用。
 result = await host.command(A, ' model opencode-go/not-real')
 assert.equal(result.kind, 'error'); assert.match(result.text, /未知或未启用/)
 assert.equal(decode(host.effective(A)).m, KIMI)
 result = await host.command(A, ' model')
 assert.equal(result.kind, 'success'); assert.match(result.text, /Kimi K3\.1 Pro/); assert.match(result.text, new RegExp(DSF.replaceAll('.', '\\.')))
 
-// ON on A keeps the selected Kimi model and restores both tools.
+// 重新开启 A 会保留已选的 Kimi 模型，并恢复两项工具。
 result = await host.command(A, ' on')
 assert.equal(result.kind, 'success')
 assert.match(result.text, /已开启/); assert.match(result.text, /Kimi K3\.1 Pro/); assert.match(result.text, /opencode_run 可用/)
@@ -596,7 +596,7 @@ assert.equal(A.restrictions.length, 0)
 assert.deepEqual(host.getAll(A).map(x => x.name), TOOL_NAMES)
 assert.equal(guard({ name: 'opencode_run', agent: A }), undefined)
 
-// The selected model reaches BOTH main-model CLI tool and external provider argv for A, not B.
+// 选中的模型会传给 A 的主模型 CLI 工具与 external provider 的 argv，不影响 B。
 result = await host.tools.get('opencode_run').execute({ prompt: 'use selected' }, { agent: A, signal: new AbortController().signal })
 assertRunCall(host.spawns.at(-1).argv, { model: KIMI, prompt: 'use selected' })
 result = await host.tools.get('opencode_run').execute({ prompt: 'use default' }, { agent: B, signal: new AbortController().signal })
@@ -618,7 +618,7 @@ assert.equal((await run.result).stopReason, 'completed')
 assertRunCall(host.spawns.at(-1).argv, { model: DSF, prompt: 'delegated' })
 await run.dispose()
 
-// Selecting the default model while ON returns A to the shared default descriptor.
+// 开启状态下选回默认模型，会让 A 回到共享的默认描述符。
 result = await host.command(A, ' model ' + DSF)
 assert.equal(result.kind, 'success')
 assert.equal(A.scopedCommands.size, 0)
@@ -626,7 +626,7 @@ assert.equal(decode(host.effective(A)).m, DSF)
 assert.equal(decode(host.effective(A)).e, 1)
 assert.equal(host.globalCommands.size, 1, 'global command untouched by per-agent overrides')
 
-// Toggle without arguments on B, then isolate again.
+// 对 B 不带参数切换，然后再次隔离。
 result = await host.command(B, '')
 assert.equal(result.kind, 'success'); assert.match(result.text, /已关闭/)
 assert.equal(decode(host.effective(B)).e, 0)
@@ -637,7 +637,7 @@ assert.equal(B.scopedCommands.size, 0)
 result = await host.command(B, ' nope')
 assert.equal(result.kind, 'error'); assert.match(result.text, /用法/)
 
-// Doctor works even with discovery disabled and reports the actual probe output/policy.
+// 即使模型发现关闭，doctor 仍可用并报告实际探测输出与策略。
 host.delays.length = 0
 result = await host.command(A, ' doctor')
 assert.equal(result.kind, 'success')
@@ -652,7 +652,7 @@ assert.match(result.text, /opencode session list.*未说明能列出 archived �
 assert.deepEqual(host.delays, [5000], 'doctor version probe has its own bounded timeout')
 host.delays.length = 0
 
-// Missing CLI gives an actionable, portable error instead of a bare ENOENT.
+// 缺少 CLI 时返回可操作的可移植错误，而不是裸露的 ENOENT。
 host.setResolveFailure(new Error('subprocess-local: command "opencode" was not found on PATH'))
 const spawnFailed = await dshToolResult(
   host.tools.get('opencode_run'),
@@ -685,7 +685,7 @@ assert.equal(launchFailureJob.awaitedBeforeSettlement, true)
 assert.equal(launchFailureJob.output, spawnDiagnostic)
 host.setResolveFailure(null)
 
-// Positive configured timeout > old cap is honored, and explicit tool timeout 0 disables it.
+// 大于旧上限的正数配置超时会被遵守，且工具显式传入超时 0 可禁用它。
 const configuredHost = createHost()
 const cleanupConfigured = await apply(configuredHost.ctx, { ...config, timeoutMs: 700000 })
 const C = configuredHost.agent('C')
@@ -697,7 +697,7 @@ assert.equal(configuredHost.delays.length, 0)
 await cleanupConfigured()
 configuredHost.restore()
 
-// --- delegation visibility: failures and queue admission ------------------
+// --- 委派可见性：失败与队列准入 ------------------------------------------
 const failedHost = createHost({ runExitCode: 3, runText: 'boom from OpenCode' })
 const cleanupFailed = await apply(failedHost.ctx, { ...config, discoverModels: false })
 const FAIL = failedHost.agent('F')
@@ -742,7 +742,7 @@ assert.equal(fullHost.spawns.length, spawnsBeforeFull, 'no invisible CLI starts 
 await cleanupFull()
 fullHost.restore()
 
-// --- startup discovery / availability / doctor ---------------------------
+// --- 启动时模型发现 / 可用性 / doctor ------------------------------------
 const GLM = 'opencode-go/glm-5.4'
 const discoveredHost = createHost({
   modelsOutput: '\u001b[0mopencode-go/deepseek-v4.1-flash\nopencode-go/kimi-k3.1-pro\nopencode-go/brand-new-model\n',
@@ -785,7 +785,7 @@ assert.match(result.text, /opencode 9\.9\.9-discovery/)
 assert.match(result.text, /本机 OpenCode 提供 3 个模型；模型目录 4 项，当前菜单显示 4 项/)
 assert.match(result.text, /本机不可用：opencode-go\/glm-5\.4/)
 
-// Visibility settings narrow the calling menu but never hide the active model.
+// 可见性设置会收窄调用菜单，但绝不隐藏当前调用模型。
 result = await discoveredHost.command(D, ' hide ' + DSF)
 assert.equal(result.kind, 'success'); assert.match(result.text, /菜单显示 3\/4/)
 assert.deepEqual(decode(discoveredHost.effective(D)).mv, [KIMI, GLM, 'opencode-go/brand-new-model'])
@@ -823,7 +823,7 @@ assert.deepEqual(decode(discoveredHost.effective(D)).mv, [DSF, KIMI, GLM], 'rese
 await cleanupDiscovered()
 discoveredHost.restore()
 
-// --- discovery failure, background retry scheduling, and manual refresh ----
+// --- 发现失败、后台重试调度与手动刷新 ------------------------------------
 const discoverOptions = {
   modelsOutput: 'not a model id\n',
   versionOutput: 'opencode 9.9.9-refresh\n',
@@ -848,13 +848,13 @@ assert.ok(refreshHost.delays.includes(1234), 'bounded discovery timeout')
 assert.ok(refreshHost.delays.includes(2000), 'failed discovery schedules a background retry')
 assert.equal(refreshHost.spawns.filter(spec => spec.argv[1] === 'models').length, 1)
 
-// Leave one Agent with a scoped descriptor before the catalog changes.
+// 在目录变化前，先让一个 Agent 拥有作用域内描述符。
 result = await refreshHost.command(RF_OFF, ' off')
 assert.equal(result.kind, 'success')
 assert.match(result.text, /模型发现失败.*\/opencode refresh/)
 assert.equal(decode(refreshHost.effective(RF_OFF)).ds, 'failed')
 
-// The CLI recovers; manual refresh rebuilds the catalog and both descriptor surfaces.
+// CLI 恢复后，手动刷新会重建目录并同步两个描述符层。
 discoverOptions.modelsOutput = `${DSF}\n${KIMI}\nopencode-go/refreshed-model\n`
 result = await refreshHost.command(RF, ' refresh')
 assert.equal(result.kind, 'success')
@@ -877,7 +877,7 @@ result = await refreshHost.command(RF, ' show opencode-go/refreshed-model')
 assert.equal(result.kind, 'success')
 assert.ok(decode(refreshHost.effective(RF)).mv.includes('opencode-go/refreshed-model'))
 
-// Refresh never duplicates entries; a model removed from the CLI stays visible but unavailable.
+// 刷新不会重复登记条目；从 CLI 消失的模型仍可见但标为不可用。
 discoverOptions.modelsOutput = `${DSF}\n${KIMI}\n`
 result = await refreshHost.command(RF, ' refresh')
 assert.equal(result.kind, 'success')
@@ -895,7 +895,7 @@ assert.equal(refreshHost.tools.size, 0)
 assert.equal(refreshHost.providers.size, 0)
 refreshHost.restore()
 
-// Leave non-default state on both agents, then verify teardown is complete.
+// 让两个 Agent 停留在非默认状态，然后验证卸载清理完整。
 await host.command(A, ' off')
 await host.command(B, ' model ' + KIMI)
 assert.equal(A.scopedCommands.size, 1); assert.equal(B.scopedCommands.size, 1)
@@ -908,7 +908,7 @@ assert.equal(A.restrictions.length, 0); assert.equal(A.scopedCommands.size, 0)
 assert.equal(B.restrictions.length, 0); assert.equal(B.scopedCommands.size, 0)
 host.restore()
 
-// --- concurrent state commands are serialized against the latest state ----
+// --- 并发状态命令基于最新状态串行化 --------------------------------------
 const raceHost = createHost()
 const cleanupRace = await apply(raceHost.ctx, { ...config, discoverModels: false })
 const R = raceHost.agent('R')
@@ -921,7 +921,7 @@ assert.deepEqual({ e: decode(raceHost.effective(R)).e, m: decode(raceHost.effect
 assert.equal(R.restrictions.length, 1)
 assert.equal(R.scopedCommands.size, 1)
 
-// Starting from enabled, an off racing with model selection must stay off.
+// 从开启开始，关闭与选择模型竞态后必须保持关闭。
 const RS = raceHost.agent('RS')
 const offThenModel = await Promise.all([
   raceHost.command(RS, ' off'),
@@ -932,7 +932,7 @@ assert.deepEqual({ e: decode(raceHost.effective(RS)).e, m: decode(raceHost.effec
 await cleanupRace()
 raceHost.restore()
 
-// --- OFF/teardown abort live runs without affecting other Agents -----------
+// --- 关闭与卸载会中止运行中的调用，且不影响其他 Agent ---------------------
 const tick = () => new Promise(resolve => setImmediate(resolve))
 const capture = promise => promise.then(value => ({ ok: true, value }), error => ({ ok: false, error }))
 const inflightHost = createHost({ manualRuns: true })
@@ -940,7 +940,7 @@ const cleanupInflight = await apply(inflightHost.ctx, { ...config, discoverModel
 const X = inflightHost.agent('X')
 const Y = inflightHost.agent('Y')
 
-// A main-model tool run is aborted when its Agent is switched OFF.
+// 切换 Agent 关闭时，其主模型工具调用会被中止。
 const toolOutcome = capture(inflightHost.tools.get('opencode_run').execute(
   { prompt: 'x long tool' },
   { agent: X, signal: new AbortController().signal },
@@ -971,7 +971,7 @@ assert.equal(cancelledToolJob.output, stoppedTool.error.message)
 assert.equal(cancelledToolJob.progress, undefined)
 assert.equal(cancelledToolJob.awaitedBeforeSettlement, true)
 
-// An external-provider run is also aborted and resolves as aborted.
+// external provider 运行也会被中止，并以 aborted 结束。
 result = await inflightHost.command(X, ' on')
 assert.equal(result.kind, 'success')
 const providerRun = await inflightHost.providers.get('opencode').start({
@@ -997,9 +997,8 @@ assert.match(cancelledProviderJob.detail, /OpenCode 已在当前会话关闭/)
 assert.equal(cancelledProviderJob.output, stoppedProvider.diagnostic)
 await providerRun.dispose()
 
-// One Agent can own several live calls at once when they use distinct lanes
-// (the tool is concurrency-safe); results settle independently and OFF still
-// cancels the remainder.
+// 一个 Agent 可以在不同 lane 上同时拥有多个运行中调用（工具声明为并发安全）；
+// 结果独立结算，关闭时仍会取消其余调用。
 result = await inflightHost.command(X, ' on')
 assert.equal(result.kind, 'success')
 const parallelAOutcome = capture(inflightHost.tools.get('opencode_run').execute(
@@ -1027,7 +1026,7 @@ const stoppedB = await parallelBOutcome
 assert.equal(stoppedB.ok, false)
 assert.match(stoppedB.error.message, /正在运行的 CLI 调用已中止/)
 
-// Turning X OFF never aborts Y's live call, and a completed Y call is normal.
+// 关闭 X 绝不影响 Y 的运行中调用，Y 完成的结果仍正常。
 result = await inflightHost.command(X, ' on')
 assert.equal(result.kind, 'success')
 const xAgainOutcome = capture(inflightHost.tools.get('opencode_run').execute(
@@ -1055,7 +1054,7 @@ assert.equal(completedY.ok, true)
 assert.equal(completedY.value.exitCode, 0)
 assert.equal(completedY.value.output, 'stub-output')
 
-// Disposing a live Agent aborts its own active run.
+// 销毁活跃 Agent 会中止它自己的运行中调用。
 const Z = inflightHost.agent('Z')
 const zOutcome = capture(inflightHost.tools.get('opencode_run').execute(
   { prompt: 'z disposed' },
@@ -1070,7 +1069,7 @@ const stoppedZ = await zOutcome
 assert.equal(stoppedZ.ok, false)
 assert.match(stoppedZ.error.message, /会话已销毁/)
 
-// Plugin teardown aborts every remaining live run and blocks new starts.
+// 插件卸载会中止所有剩余运行中的调用，并拦截新的启动。
 const providerAfterCleanup = inflightHost.providers.get('opencode')
 const toolAfterCleanup = inflightHost.tools.get('opencode_run')
 const yLastOutcome = capture(inflightHost.tools.get('opencode_run').execute(
@@ -1101,7 +1100,7 @@ await assert.rejects(
 )
 inflightHost.restore()
 
-// --- persistent worker reuse, lane isolation, context rotation/handoff -----
+// --- 持久 worker 复用、lane 隔离与上下文轮换/交接 -------------------------
 const workerHost = createHost({
   runText(prompt, meta) {
     if (meta.isHandoff) return 'MEMO: suite is green; next inspect coverage gaps'
@@ -1123,7 +1122,7 @@ const workerHost = createHost({
 const cleanupWorkerHost = await apply(workerHost.ctx, { ...config, rotateAtTokens: 100 })
 const W = workerHost.agent('W')
 
-// First call opens an archived session for the workstream.
+// 第一次调用为工作流打开一个归档会话。
 let workerResult = await workerHost.tools.get('opencode_run').execute(
   { lane: 'tests', prompt: 'first tests' },
   { agent: W, signal: new AbortController().signal },
@@ -1139,11 +1138,11 @@ assert.deepEqual(workerHost.spawns[0].argv, [
 ])
 assert.equal(workerHost.spawns[0].argv.includes('--session'), false)
 
-// Reaching the budget does not pay for a handoff until the lane is used again.
+// 达到预算不会立即支付交接成本，要等到该 lane 再次被使用。
 assert.equal(workerHost.spawns.length, 1)
 
-// Next task on the same lane: old session writes a memo, then a NEW session
-// starts seeded with that memo; the main model receives only the final result.
+// 同一 lane 的下一个任务：旧会话撰写备忘录，然后新会话带着该备忘录开始；
+// 主模型只收到最终结果。
 workerResult = await workerHost.tools.get('opencode_run').execute(
   { lane: 'tests', prompt: 'second tests' },
   { agent: W, signal: new AbortController().signal },
@@ -1167,7 +1166,7 @@ assert.equal(workerResult.handoffUsed, true)
 assert.equal(workerResult.rotated, true)
 assert.equal(workerResult.output.includes('MEMO'), false, 'handoff memo never enters the main-model result')
 
-// The successor session is reused for the next task, without repeating the memo.
+// 继任会话会复用于下一个任务，不重复注入备忘录。
 workerResult = await workerHost.tools.get('opencode_run').execute(
   { lane: 'tests', prompt: 'third tests' },
   { agent: W, signal: new AbortController().signal },
@@ -1178,7 +1177,7 @@ assert.equal(workerResult.output, 'third result')
 assert.equal(workerResult.workerGeneration, 2)
 assert.equal(workerResult.handoffUsed, false)
 
-// A different workstream gets its own worker/session, never the test lane.
+// 不同工作流拥有自己的 worker/会话，不会混入测试 lane。
 workerResult = await workerHost.tools.get('opencode_run').execute(
   { lane: 'Docs', prompt: 'docs task' },
   { agent: W, signal: new AbortController().signal },
@@ -1189,8 +1188,8 @@ assert.equal(docsSpawn.argv[docsSpawn.argv.indexOf('--title') + 1], 'DSH worker:
 assert.equal(workerResult.lane, 'docs')
 assert.equal(workerResult.output, 'docs result')
 
-// External provider uses its model-authored label as the lane: same label
-// reuses, a different label gets another session (and may run in parallel).
+// external provider 把模型撰写的 label 当作 lane：相同 label 复用，不同 label
+// 获得另一个会话（并可并行运行）。
 let workerProviderRun = await workerHost.providers.get('opencode').start({
   parent: W, label: 'Log Triage', prompt: [{ type: 'text', text: 'provider first' }], cwd: WORK, signal: new AbortController().signal,
 })
@@ -1220,7 +1219,7 @@ await workerProviderRun.dispose()
 await cleanupWorkerHost()
 workerHost.restore()
 
-// --- failed model handoff falls back to a bounded mechanical record --------
+// --- 模型交接失败时回退到有界机械记录 ------------------------------------
 const fallbackHost = createHost({
   runText(prompt, meta) {
     if (meta.isHandoff) return ''
@@ -1259,7 +1258,7 @@ assert.equal(fallbackResult.handoffUsed, true)
 await cleanupFallback()
 fallbackHost.restore()
 
-// --- same-lane calls are serialized; different lanes already ran together --
+// --- 同 lane 调用串行；不同 lane 已并发运行 --------------------------------
 const queueHost = createHost({ manualRuns: true })
 const cleanupQueue = await apply(queueHost.ctx, { ...config })
 const Q = queueHost.agent('Q')
@@ -1289,7 +1288,7 @@ const queueSecondResult = await queueSecond
 assert.equal(queueSecondResult.ok, true)
 assert.equal(queueSecondResult.value.output, 'stub-output')
 
-// OFF also aborts a follower that is still waiting in the FIFO: it never spawns.
+// 关闭还会中止仍在 FIFO 中等待的后续调用：它绝不会启动。
 const queuedCancelFirst = capture(queueHost.tools.get('opencode_run').execute(
   { lane: 'cancel-lane', prompt: 'queue cancel first' },
   { agent: Q, signal: new AbortController().signal },
@@ -1318,7 +1317,7 @@ assert.equal(queueHost.runs.length, runsBeforeOff, 'cancelled FIFO follower neve
 await cleanupQueue()
 queueHost.restore()
 
-// --- terminal outcomes must not be swallowed as successful empty output ---
+// --- 终态绝不能被吞成成功的空输出 ----------------------------------------
 async function dshToolResult(tool, args, exec) {
   try {
     const value = await tool.execute(args, exec)
@@ -1374,7 +1373,7 @@ assert.equal(emptyTimeoutJob.output, timeoutDiagnostic, 'job output and foregrou
 assert.ok(emptyTimeoutJob.progressHistory.some(line => /正在委派/.test(line)))
 assert.equal(timeoutHost.runs[0].spec.signal.aborted, true, 'timeout aborts the live worker immediately')
 
-// The same lane remains usable after a timeout and resumes the session id it reported.
+// 超时后同一 lane 仍可继续使用，并续接它此前报告的会话 ID。
 const recoveredPromise = dshToolResult(
   timeoutHost.tools.get('opencode_run'),
   { lane: 'hang-no-text', prompt: 'next task after timeout', timeoutMs: 1000 },
@@ -1393,7 +1392,7 @@ assert.equal([...timeoutHost.jobRecords.values()].at(-1).status, 'completed')
 await cleanupTimeout()
 timeoutHost.restore()
 
-// Finishing before any text arrives but with exit 0 is a distinct, explicit empty success.
+// 在收到任何文本前以退出码 0 结束，是一种独立而明确的空输出成功。
 const emptyHost = createHost({ runText: '' })
 const cleanupEmpty = await apply(emptyHost.ctx, { ...config })
 const E = emptyHost.agent('E')
@@ -1417,7 +1416,7 @@ assert.equal(normalEmptyJob.output, emptyNotice)
 await cleanupEmpty()
 emptyHost.restore()
 
-// A partially emitted assistant answer survives timeout with activity and stderr diagnostics.
+// 已部分输出的助手回答在超时后仍保留，并附带活动与 stderr 诊断。
 const partialHost = createHost({ manualRuns: true, runText: '', tokens: null })
 const cleanupPartial = await apply(partialHost.ctx, { ...config })
 const P = partialHost.agent('P')
@@ -1460,7 +1459,7 @@ assert.equal(partialRun.spec.signal.aborted, true)
 await cleanupPartial()
 partialHost.restore()
 
-// Nonzero exit: real failure, not a successful message; stderr tail and partial output survive.
+// 非零退出：真实失败，不是成功消息；保留 stderr 尾部与部分输出。
 const exitHost = createHost({ manualRuns: true, runText: 'partial-before-exit', tokens: null })
 const cleanupExit = await apply(exitHost.ctx, { ...config })
 const XO = exitHost.agent('XO')
@@ -1495,7 +1494,7 @@ assert.equal(nonzeroJob.output, nonzeroDiagnostic)
 await cleanupExit()
 exitHost.restore()
 
-// Signal termination has its own classification and reports the signal.
+// 信号终止有独立分类，并报告信号。
 const signalHost = createHost({ manualRuns: true, runText: '', tokens: null })
 const cleanupSignal = await apply(signalHost.ctx, { ...config })
 const S = signalHost.agent('S')
@@ -1526,7 +1525,7 @@ assert.equal(signalJob.output, signalDiagnostic)
 await cleanupSignal()
 signalHost.restore()
 
-// A resolved-but-unexecutable command fails synchronously at spawn and is still a real spawn failure.
+// 可解析但无法执行的文件在启动时同步失败，仍属于真实的启动失败。
 const spawnThrowHost = createHost({ spawnFailure: new Error('EACCES: permission denied') })
 const cleanupSpawnThrow = await apply(spawnThrowHost.ctx, { ...config })
 const ST = spawnThrowHost.agent('ST')
@@ -1550,7 +1549,7 @@ assert.equal(spawnThrowJob.output, spawnThrown.error.message)
 await cleanupSpawnThrow()
 spawnThrowHost.restore()
 
-// A provider rejection after spawn keeps collected output and is not mislabeled as a nonzero exit.
+// 启动后 provider 拒绝仍保留已收集输出，且不会误标为非零退出。
 const rejectHost = createHost({
   rejectRunDone: new Error('provider transport closed'),
   runText: 'partial-before-provider-error',
@@ -1578,7 +1577,7 @@ assert.equal(rejectedJob.output, rejected.error.message)
 await cleanupReject()
 rejectHost.restore()
 
-// Empty external-provider prompts fail before a job or CLI is started.
+// 空的外部 provider prompt 在登记任务或启动 CLI 之前就被拒绝。
 const emptyPromptHost = createHost()
 const cleanupEmptyPrompt = await apply(emptyPromptHost.ctx, { ...config })
 const EP = emptyPromptHost.agent('EP')
@@ -1597,7 +1596,7 @@ assert.equal(emptyPromptHost.jobRecords.size, 0)
 await cleanupEmptyPrompt()
 emptyPromptHost.restore()
 
-// The external provider consumes the same terminal object: a finite timeout is an error, not a normal empty result.
+// external provider 消费同一个终态对象：有限超时是错误，不是正常空结果。
 const providerTimeoutHost = createHost({ manualRuns: true, runText: '', tokens: null })
 const cleanupProviderTimeout = await apply(providerTimeoutHost.ctx, { ...config, timeoutMs: 45 })
 const PT = providerTimeoutHost.agent('PT')

@@ -1,20 +1,18 @@
 /**
- * Persistent OpenCode worker lanes for one Agent.
+ * 某个 Agent 的持久 OpenCode worker 通道（lane）。
  *
- * A "worker" is a logical OpenCode session held by OpenCode's background
- * service, keyed by lane + cwd + model. Each `opencode run --session ...`
- * client process is still short-lived; conversation state lives in the
- * OpenCode session and is reused by the next call on the same lane.
+ * “worker”是保存在 OpenCode 后台服务中的逻辑会话，按 lane + cwd + model
+ * 区分。每个 `opencode run --session ...` 客户端进程仍然是短生命周期的；
+ * 对话状态保存在 OpenCode 会话中，由同一 lane 的下一次调用继续复用。
  *
- * Calls on one worker are serialized. Different workers run independently and
- * can be scheduled in parallel by DSH. When a worker's reported context reaches
- * rotateAtTokens, the next dispatch first asks that worker for a compact
- * handoff, then opens a fresh session seeded with that handoff.
+ * 同一 worker 上的调用按 FIFO 串行；不同 worker 相互独立，可由 DSH
+ * 并行调度。当 worker 上报的上下文达到 rotateAtTokens 时，下一次派发先让
+ * 该 worker 生成紧凑的交接摘要，再开启一个带该摘要的新会话。
  */
 
-// The bundled opencode-go models expose 1M+ token context windows. 400k uses
-// about 40% of the smallest window and leaves ample room for a long tool loop;
-// deployments using smaller-context models should lower rotateAtTokens.
+// 随包示例的 opencode-go 模型提供 100 万以上 token 的上下文窗口。400k 约为
+// 最小窗口的 40%，给较长的工具循环留出充足空间；使用更小上下文模型的部署
+// 应下调 rotateAtTokens。
 export const DEFAULT_ROTATE_AT_TOKENS = 400_000
 export const MAX_HANDOFF_CHARS = 12_000
 const MAX_RECENT_TURNS = 4
@@ -26,14 +24,14 @@ const count = (value) => {
   return Number.isFinite(numeric) && numeric > 0 ? Math.floor(numeric) : 0
 }
 
-/** Normalize the per-worker context budget. Zero/invalid values use the default. */
+/** 归一化每个 worker 的上下文预算。零值或非法值使用默认值。 */
 export function normalizeRotateAtTokens(value, fallback = DEFAULT_ROTATE_AT_TOKENS) {
   const numeric = Number(value)
   if (!Number.isFinite(numeric) || numeric <= 0) return fallback
   return Math.max(1, Math.floor(numeric))
 }
 
-/** Normalize optional per-model budgets. Invalid entries fall back to the global budget. */
+/** 归一化可选的按模型预算。非法条目回退到全局预算。 */
 export function normalizeRotateAtTokensByModel(value) {
   const normalized = {}
   if (!value || typeof value !== 'object' || Array.isArray(value)) return normalized
@@ -45,7 +43,7 @@ export function normalizeRotateAtTokensByModel(value) {
   return normalized
 }
 
-/** Stable, compact lane name supplied by the main model. */
+/** 主模型提供的稳定、紧凑的 lane 名称。 */
 export function normalizeLane(value) {
   if (typeof value !== 'string') return 'general'
   const cleaned = value.trim().toLowerCase()
@@ -64,9 +62,9 @@ function errorText(error) {
 }
 
 /**
- * Convert OpenCode's step-finish usage into an approximate context size.
- * `input` is uncached input; cache.read/write and this step's generated
- * output/reasoning are added so the budget is conservative.
+ * 将 OpenCode 的 step-finish 用量换算为近似上下文大小。
+ * `input` 是非缓存输入；再加上 cache.read/write 以及本步生成的
+ * output/reasoning，使预算估算偏保守。
  */
 export function contextUsageFromTokens(tokens) {
   if (!tokens || typeof tokens !== 'object') return null
@@ -86,10 +84,10 @@ export function contextUsageFromTokens(tokens) {
 }
 
 /**
- * Parse the NDJSON emitted by `opencode run --format json`.
- * Only assistant text is surfaced to the main model; reasoning/tool events and
- * raw JSON never enter the main conversation. A partially truncated trailing
- * line is ignored, so earlier text/session/usage events remain usable.
+ * 解析 `opencode run --format json` 输出的 NDJSON。
+ * 只有 assistant 文本会交给主模型；reasoning、工具事件与原始 JSON 永不进入
+ * 主对话。末尾被截断的不完整行会被忽略，使前面的文本、会话与用量事件
+ * 仍然可用。
  */
 export function parseOpenCodeEvents(stdout) {
   const texts = []
@@ -179,7 +177,7 @@ export function parseOpenCodeEvents(stdout) {
   }
 }
 
-/** Prompt sent to the retiring worker to write its own compact successor memo. */
+/** 发送给即将退休的 worker 的提示词，让它自行撰写精简的继任备忘录。 */
 export function buildHandoffPrompt(lane) {
   return [
     '[DSH automatic worker rotation]',
@@ -189,7 +187,7 @@ export function buildHandoffPrompt(lane) {
   ].join('\n')
 }
 
-/** Seed a fresh OpenCode session with its predecessor's compact memo. */
+/** 用前任的精简备忘录为新 OpenCode 会话写入初始上下文。 */
 export function buildWorkerPrompt(prompt, handoff) {
   const summary = typeof handoff === 'string' ? handoff.trim() : ''
   if (!summary) return prompt
@@ -297,7 +295,7 @@ export class WorkerPool {
     return Boolean(worker.sessionId && (worker.rotationPending || worker.contextTokens >= worker.rotateAtTokens))
   }
 
-  /** Deterministic fallback when the retiring model cannot author a memo. */
+/** 当即将退休的模型无法撰写备忘录时使用的确定性机械兜底。 */
   fallbackHandoff(worker) {
     const lines = [
       '[Mechanical handoff fallback]',
@@ -326,7 +324,7 @@ export class WorkerPool {
     worker.recent = []
   }
 
-  /** FIFO per worker. Aborted waiters release their turn slot and never start fn. */
+  /** 每个 worker 内部 FIFO。被取消的排队者释放轮次后不会启动 fn。 */
   async withTurn(worker, signal, fn) {
     if (worker.retired) throw retiredError()
     const previous = worker.tail
