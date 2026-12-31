@@ -318,7 +318,7 @@ const models = [
   { id: 'provider/model-b', label: 'Model B' },
   { id: 'provider/model-c', label: 'Model C' },
 ]
-const hostState = { enabled: true, forceDelegate: false, model: 'provider/model-a', visible: ['provider/model-a'], jobTokens: {}, discovery: null }
+const hostState = { enabled: true, forceDelegate: false, model: 'provider/model-a', visible: ['provider/model-a'], allowed: ['provider/model-a'], jobTokens: {}, discovery: null }
 const executed = []
 let listCalls = 0
 
@@ -329,6 +329,7 @@ function descriptor() {
     f: hostState.forceDelegate ? 1 : 0,
     m: hostState.model,
     mv: [...hostState.visible],
+    av: [...hostState.allowed],
     c: models.map(item => [item.id, item.label, 1]),
     ds: hostState.discovery ? hostState.discovery.state : 'ok',
     dn: hostState.discovery ? hostState.discovery.count : models.length,
@@ -379,6 +380,13 @@ const commands = {
     } else if (line.startsWith('/opencode hide ')) {
       const id = line.slice('/opencode hide '.length)
       hostState.visible = hostState.visible.filter(value => value !== id)
+      hostState.allowed = hostState.allowed.filter(value => value !== id)
+    } else if (line.startsWith('/opencode allow ')) {
+      const id = line.slice('/opencode allow '.length)
+      if (hostState.visible.includes(id) && !hostState.allowed.includes(id)) hostState.allowed.push(id)
+    } else if (line.startsWith('/opencode disallow ')) {
+      const id = line.slice('/opencode disallow '.length)
+      hostState.allowed = hostState.allowed.filter(value => value !== id)
     } else if (line.startsWith('/opencode model ')) {
       hostState.model = line.slice('/opencode model '.length)
     } else if (line === '/opencode force on') {
@@ -515,6 +523,7 @@ hostState.enabled = true
 hostState.forceDelegate = false
 hostState.model = 'provider/model-a'
 hostState.visible = ['provider/model-a']
+hostState.allowed = ['provider/model-a']
 const fifth = harness.mount(commands, 'force-clear-session')
 await settle(fifth)
 trigger = findOne(fifth.tree, node => node.props && node.props['data-opencode-menu-trigger'] !== undefined)
@@ -541,11 +550,12 @@ forceRow = findOne(fifth.tree, node => node.props && node.props['data-opencode-f
 assert.equal(forceRow.props['aria-checked'], false, '重新开启主开关后强制委派默认关闭')
 fifth.unmount()
 
-// 两层模型选择：显示设置勾选 = 允许集合；菜单只展示勾选模型并单选当前模型。
+// 两层模型选择：总菜单（显示设置）决定初级菜单显示哪些；初级菜单二次勾选（可多选）才是允许委派集合。
 hostState.enabled = true
 hostState.forceDelegate = false
 hostState.model = 'provider/model-a'
 hostState.visible = ['provider/model-a']
+hostState.allowed = ['provider/model-a']
 executed.length = 0
 const twoLayerSession = harness.mount(commands, 'two-layer-session')
 await settle(twoLayerSession)
@@ -556,35 +566,58 @@ await settle(twoLayerSession)
 let scopeBadge = findOne(twoLayerSession.tree, node => node.props && node.props['data-opencode-model-scope'] !== undefined)
 assert.match(JSON.stringify(scopeBadge), /仅允许 Model A/)
 assert.equal(findAll(twoLayerSession.tree, node => node.props && node.props['data-opencode-multi-model'] !== undefined).length, 0, '不再提供多余的多模型路由开关')
+let primaryRows = findAll(twoLayerSession.tree, node => node.props && node.props['data-opencode-allowed-model'] !== undefined)
+assert.equal(primaryRows.length, 1, '初级菜单只显示总菜单勾选的模型')
+assert.equal(primaryRows[0].props.role, 'checkbox')
+assert.equal(primaryRows[0].props['aria-checked'], true)
 findOne(twoLayerSession.tree, node => node.props && node.props['data-opencode-settings'] !== undefined).props.onClick({})
 await settle(twoLayerSession)
 const twoLayerHelp = findOne(twoLayerSession.tree, node => node.props && node.props['data-opencode-settings-help'] !== undefined)
-assert.match(JSON.stringify(twoLayerHelp), /勾选的模型就是主模型可委派的允许集合/)
-const activeCheckbox = findAll(twoLayerSession.tree, node => node.props && node.props['data-opencode-visible-model'] !== undefined)
-  .find(node => node.props['data-opencode-visible-model'] === 'provider/model-a')
-assert.equal(activeCheckbox.props.disabled, true, '当前模型不可被隐藏')
+assert.match(JSON.stringify(twoLayerHelp), /总菜单勾选的模型会出现在初级菜单/)
+assert.match(JSON.stringify(twoLayerHelp), /初级菜单再勾选允许主模型委派的模型/)
 findOne(twoLayerSession.tree, node => node.props && node.props['data-opencode-visible-model'] === 'provider/model-b').props.onClick({})
 await settle(twoLayerSession)
-assert.deepEqual(hostState.visible, ['provider/model-a', 'provider/model-b'], '显示设置勾选直接扩大允许集合')
-assert.equal(twoLayerSession.tree.props['data-model-scope'], 'multiple')
+assert.deepEqual(hostState.visible, ['provider/model-a', 'provider/model-b'], '总菜单勾选只增加初级菜单显示')
+assert.deepEqual(hostState.allowed, ['provider/model-a'], '总菜单勾选不自动允许委派')
+assert.equal(twoLayerSession.tree.props['data-model-scope'], 'single', '允许集合仍只有 Model A')
 findOne(twoLayerSession.tree, node => node.props && node.props['data-opencode-settings-back'] !== undefined).props.onClick({})
 await settle(twoLayerSession)
+primaryRows = findAll(twoLayerSession.tree, node => node.props && node.props['data-opencode-allowed-model'] !== undefined)
+assert.equal(primaryRows.length, 2, '初级菜单显示总菜单勾选的两个模型')
+const rowA = primaryRows.find(node => node.props['data-opencode-allowed-model'] === 'provider/model-a')
+const rowB = primaryRows.find(node => node.props['data-opencode-allowed-model'] === 'provider/model-b')
+assert.equal(rowA.props['aria-checked'], true)
+assert.equal(rowB.props['aria-checked'], false, '新出现在初级菜单的模型默认未允许委派')
+rowB.props.onClick({})
+await settle(twoLayerSession)
+assert.ok(executed.includes('/opencode allow provider/model-b'))
+assert.deepEqual(hostState.allowed, ['provider/model-a', 'provider/model-b'])
+assert.equal(twoLayerSession.tree.props['data-model-scope'], 'multiple')
 scopeBadge = findOne(twoLayerSession.tree, node => node.props && node.props['data-opencode-model-scope'] !== undefined)
 assert.match(JSON.stringify(scopeBadge), /允许 2 个模型/)
-findOne(twoLayerSession.tree, node => node.props && node.props['data-opencode-model'] === 'provider/model-b').props.onClick({})
+const dialogAfterAllow = findOne(twoLayerSession.tree, node => node.type === 'dialog')
+assert.equal(dialogAfterAllow.dom.open, true, '初级菜单多选后保持打开，不直接关闭')
+primaryRows = findAll(twoLayerSession.tree, node => node.props && node.props['data-opencode-allowed-model'] !== undefined)
+primaryRows.find(node => node.props['data-opencode-allowed-model'] === 'provider/model-a').props.onClick({})
 await settle(twoLayerSession)
-assert.ok(executed.includes('/opencode model provider/model-b'))
-assert.equal(hostState.model, 'provider/model-b')
-assert.equal(twoLayerSession.tree.props['data-model-scope'], 'multiple')
+assert.ok(executed.includes('/opencode disallow provider/model-a'))
+assert.deepEqual(hostState.allowed, ['provider/model-b'])
+assert.equal(twoLayerSession.tree.props['data-model-scope'], 'single')
+scopeBadge = findOne(twoLayerSession.tree, node => node.props && node.props['data-opencode-model-scope'] !== undefined)
+assert.match(JSON.stringify(scopeBadge), /仅允许 Model B/)
+const dialogAfterDisallow = findOne(twoLayerSession.tree, node => node.type === 'dialog')
+assert.equal(dialogAfterDisallow.dom.open, true, '取消勾选后菜单仍保持打开')
 twoLayerSession.unmount()
 hostState.model = 'provider/model-a'
 hostState.visible = ['provider/model-a']
+hostState.allowed = ['provider/model-a']
 
 // 背景任务展开卡片：覆盖 DSH 原生 background-jobs 内容插槽，渲染终端输出、复制按钮与下方 Token 构成图（窄栏上下堆叠）。
 hostState.enabled = true
 hostState.forceDelegate = false
 hostState.model = 'provider/model-a'
 hostState.visible = ['provider/model-a']
+hostState.allowed = ['provider/model-a']
 hostState.jobTokens = { 'job-open-1': [1200, 800, 300, 250, 50, 2600, 4] }
 const copiedTexts = []
 harness.window.navigator = {
@@ -894,6 +927,7 @@ hostState.enabled = true
 hostState.forceDelegate = false
 hostState.model = 'provider/model-a'
 hostState.visible = ['provider/model-a']
+hostState.allowed = ['provider/model-a']
 hostState.discovery = { state: 'failed', count: 0, error: 'opencode models 超时（15000ms）', includeDiscovered: true }
 const discoveryFailed = harness.mount(commands, 'discovery-failure-session')
 await settle(discoveryFailed)

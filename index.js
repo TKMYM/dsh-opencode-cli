@@ -189,10 +189,12 @@ function buildCatalog(config) {
     seen.add(configured)
   }
   const defaultModel = configured ?? options[0]?.id
+  const defaultIds = defaultModel ? [defaultModel] : []
   return {
     defaultModel,
     models: options,
-    defaultVisible: defaultModel ? [defaultModel] : [],
+    defaultVisible: defaultIds,
+    defaultAllowed: defaultIds,
   }
 }
 
@@ -210,12 +212,13 @@ export async function apply(ctx, rawConfig = {}) {
   const rotateAtTokens = normalizeRotateAtTokens(config.rotateAtTokens)
   const rotateAtTokensByModel = normalizeRotateAtTokensByModel(config.rotateAtTokensByModel)
   const handoffTimeoutMs = normalizeTimeoutMs(config.handoffTimeoutMs, DEFAULT_HANDOFF_TIMEOUT_MS) || DEFAULT_HANDOFF_TIMEOUT_MS
-  const { defaultModel, models, defaultVisible } = buildCatalog(config)
+  const { defaultModel, models, defaultVisible, defaultAllowed } = buildCatalog(config)
   const defaultState = Object.freeze({
     enabled: true,
     forceDelegate: false,
     model: defaultModel,
     visible: Object.freeze([...defaultVisible]),
+    allowed: Object.freeze([...defaultAllowed]),
   })
   let disposed = false
   let cleanupPromise
@@ -653,12 +656,13 @@ export async function apply(ctx, rawConfig = {}) {
   const commandsOf = (agent) => agent?.ctx?.get?.('commands')
   const sameIds = (left, right) => left.length === right.length && left.every((id, index) => id === right[index])
 
-  /** 当前会话允许主模型使用的模型集合：即用户“显示设置”勾选的可见集合。 */
+  /** 当前会话允许主模型委派的模型集合：初级菜单二次勾选的 allowed 集合。 */
   function effectiveAllowedModels(state) {
     const ids = []
-    for (const id of Array.isArray(state.visible) ? state.visible : []) {
+    for (const id of Array.isArray(state.allowed) ? state.allowed : []) {
       if (typeof id !== 'string' || ids.includes(id)) continue
       if (!optionOf(id)) continue
+      if (!Array.isArray(state.visible) || !state.visible.includes(id)) continue
       ids.push(id)
     }
     return ids
@@ -686,7 +690,7 @@ export async function apply(ctx, rawConfig = {}) {
   function resolveModelForRun(state, requestedModel) {
     const allowed = effectiveAllowedModels(state)
     if (allowed.length === 0) {
-      throw new Error('当前会话没有可用的 OpenCode 模型；请先在菜单或显示设置中选择一个可用模型，或修改插件配置的 model/models。')
+      throw new Error('当前会话没有允许主模型委派的 OpenCode 模型；请先在初级菜单勾选至少一个模型。')
     }
     let model
     if (requestedModel !== undefined) {
@@ -711,11 +715,11 @@ export async function apply(ctx, rawConfig = {}) {
   function resolveProviderModel(state) {
     const allowed = effectiveAllowedModels(state)
     if (allowed.length === 0) {
-      throw new Error('当前会话没有可用的 OpenCode 模型；请先选择一个可用模型。')
+      throw new Error('当前会话没有允许主模型委派的 OpenCode 模型；请先在初级菜单勾选至少一个模型。')
     }
     const model = state.model
     if (typeof model !== 'string' || !allowed.includes(model)) {
-      throw new Error(`当前 OpenCode 模型 "${model ?? '（未选择）'}" 不在本会话允许的模型集合中；请先在显示设置中勾选它或改选一个允许的模型。`)
+      throw new Error(`当前 OpenCode 模型 "${model ?? '（未选择）'}" 不在本会话允许的模型集合中；请先在初级菜单勾选它或改选一个允许的模型。`)
     }
     assertModelAvailable(model)
     return model
@@ -726,7 +730,7 @@ export async function apply(ctx, rawConfig = {}) {
     if (!state.enabled) throw new Error(DISABLED_MESSAGE)
     const allowed = effectiveAllowedModels(state)
     if (allowed.length === 0) {
-      throw new Error('当前会话没有可用的 OpenCode 模型；任务未启动。请先选择一个可用模型。')
+      throw new Error('当前会话没有允许主模型委派的 OpenCode 模型；任务未启动。请先在初级菜单勾选至少一个模型。')
     }
     if (typeof model !== 'string' || !allowed.includes(model)) {
       throw new Error(`OpenCode 模型 "${model ?? '（未指定）'}" 已不在当前会话允许的模型集合中；任务未启动。`)
@@ -735,10 +739,9 @@ export async function apply(ctx, rawConfig = {}) {
     return model
   }
 
-  /** 保持目录顺序，丢弃未知 id，且绝不隐藏当前调用模型。 */
-  function orderedVisible(requested, activeModel) {
+  /** 保持目录顺序，丢弃未知 id。 */
+  function orderedModels(requested) {
     const wanted = new Set(Array.isArray(requested) ? requested : [])
-    if (activeModel !== undefined) wanted.add(activeModel)
     return models.filter(model => wanted.has(model.id)).map(model => model.id)
   }
 
@@ -967,6 +970,7 @@ export async function apply(ctx, rawConfig = {}) {
       f: state.forceDelegate ? 1 : 0,
       m: state.model ?? null,
       mv: state.visible,
+      av: state.allowed,
       c: models.map(model => model.available === null
         ? [model.id, model.label]
         : [model.id, model.label, model.available ? 1 : 0]),
@@ -1007,7 +1011,7 @@ export async function apply(ctx, rawConfig = {}) {
       definitionId: encodeState(state),
       name: COMMAND_NAME,
       description: `${state.enabled ? 'OpenCode 已开启' : 'OpenCode 已关闭'}${state.forceDelegate ? ' · 强制委派' : ''} · CLI 模型：${labelOf(state.model)}${unavailable ? '（本机不可用）' : ''}`,
-      input: { hint: '[on|off|status|force [on|off|toggle|status]|model <id>|show <id>|hide <id>|visible <all|default|ids…>|refresh|doctor]' },
+      input: { hint: '[on|off|status|force [on|off|toggle|status]|model <id>|allow <id>|disallow <id>|show <id>|hide <id>|visible <all|default|ids…>|refresh|doctor]' },
       recordInput: false,
       handler: commandHandler,
     }
@@ -1133,19 +1137,24 @@ export async function apply(ctx, rawConfig = {}) {
     assertActive(agent)
     const existing = entries.get(agent)
     const prev = existing?.state ?? defaultState
-    const model = next.model ?? defaultModel
     const enabled = next.enabled === true
+    const visible = Object.freeze(orderedModels(next.visible ?? prev.visible))
+    const allowed = Object.freeze(orderedModels(next.allowed ?? prev.allowed).filter(id => visible.includes(id)))
+    let model = next.model ?? prev.model ?? defaultModel
+    if (allowed.length > 0 && !allowed.includes(model)) model = allowed[0]
     const normalized = Object.freeze({
       enabled,
       forceDelegate: enabled && next.forceDelegate === true,
       model,
-      visible: Object.freeze(orderedVisible(next.visible ?? prev.visible, model)),
+      visible,
+      allowed,
     })
     if (
       prev.enabled === normalized.enabled
       && prev.forceDelegate === normalized.forceDelegate
       && prev.model === normalized.model
       && sameIds(prev.visible, normalized.visible)
+      && sameIds(prev.allowed, normalized.allowed)
     ) {
       if (!normalized.enabled) cancelAgentTasks(agent, DISABLED_RUN_MESSAGE)
       return
@@ -1155,6 +1164,7 @@ export async function apply(ctx, rawConfig = {}) {
       && !normalized.forceDelegate
       && normalized.model === defaultModel
       && sameIds(normalized.visible, defaultVisible)
+      && sameIds(normalized.allowed, defaultAllowed)
     const needsToolOverride = normalized.enabled && !isDefault
     const toolKey = toolOverrideKeyFor(normalized)
     const tools = !normalized.enabled && existing?.restrictDispose === undefined ? toolsOf(agent) : undefined
@@ -1226,6 +1236,7 @@ export async function apply(ctx, rawConfig = {}) {
             && !prev.forceDelegate
             && prev.model === defaultModel
             && sameIds(prev.visible, defaultVisible)
+            && sameIds(prev.allowed, defaultAllowed)
           if (prev.enabled && !prevIsDefault) await installToolOverride(entry, agent, prev)
           else await disposeToolOverride(entry)
         } catch {
@@ -1250,6 +1261,7 @@ export async function apply(ctx, rawConfig = {}) {
             && !prev.forceDelegate
             && prev.model === defaultModel
             && sameIds(prev.visible, defaultVisible)
+            && sameIds(prev.allowed, defaultAllowed)
           if (prevIsDefault) {
             if (entry.commandDispose !== undefined) {
               const dispose = entry.commandDispose
@@ -1513,8 +1525,8 @@ export async function apply(ctx, rawConfig = {}) {
           const shown = current.visible.map(id => optionOf(id)).filter(Boolean)
           const options = shown.length === 0
             ? '（插件配置未提供可选模型）'
-            : shown.map(model => `${model.label} <${model.id}>${model.available === false ? '（本机不可用）' : ''}`).join('；')
-          return { kind: 'success', text: `当前 CLI 调用模型：${current.model ?? '跟随 OpenCode CLI 默认配置'}。当前菜单显示 ${shown.length}/${models.length} 个模型：${options}` }
+            : shown.map(model => `${model.label} <${model.id}>${current.allowed.includes(model.id) ? '（已允许委派）' : '（未允许委派）'}${model.available === false ? '（本机不可用）' : ''}`).join('；')
+          return { kind: 'success', text: `当前 CLI 调用模型：${current.model ?? '跟随 OpenCode CLI 默认配置'}。初级菜单显示 ${shown.length}/${models.length} 个模型，已允许委派 ${current.allowed.length} 个：${options}` }
         }
         const option = optionOf(requested)
         if (!option) {
@@ -1525,10 +1537,31 @@ export async function apply(ctx, rawConfig = {}) {
         }
         await setState(agent, current => {
           if (!current.visible.includes(option.id)) {
-            throw new Error(`OpenCode 模型 "${requested}" 未在菜单显示；请先在显示设置中勾选它，再选择调用。`)
+            throw new Error(`OpenCode 模型 "${requested}" 未在显示菜单中；请先在显示设置中勾选它，再选择调用。`)
           }
-          return { ...current, model: option.id }
+          return { ...current, model: option.id, allowed: orderedModels([...current.allowed, option.id]) }
         })
+        return { kind: 'success', text: stateText(agent) }
+      }
+      if (verb === 'allow' || verb === 'disallow') {
+        const requested = rest.join(' ').trim()
+        const option = optionOf(requested)
+        if (!requested || !option) {
+          return { kind: 'error', text: `${verb} 需要模型目录中的 id；可用 /opencode shown 查看。` }
+        }
+        if (option.available === false) {
+          return { kind: 'error', text: `OpenCode 模型 "${requested}" 当前不可用，不能允许委派。` }
+        }
+        if (verb === 'allow') {
+          await setState(agent, current => {
+            if (!current.visible.includes(option.id)) {
+              throw new Error(`OpenCode 模型 "${requested}" 未在显示设置中勾选；请先在显示设置中勾选它，再到初级菜单允许委派。`)
+            }
+            return { ...current, allowed: orderedModels([...current.allowed, option.id]) }
+          })
+        } else {
+          await setState(agent, current => ({ ...current, allowed: current.allowed.filter(id => id !== option.id) }))
+        }
         return { kind: 'success', text: stateText(agent) }
       }
       if (verb === 'show' || verb === 'hide') {
@@ -1541,14 +1574,13 @@ export async function apply(ctx, rawConfig = {}) {
           if (option.available === false) {
             return { kind: 'error', text: `OpenCode 模型 "${requested}" 当前不可用，无法加入菜单。` }
           }
-          await setState(agent, current => ({ ...current, visible: [...current.visible, option.id] }))
+          await setState(agent, current => ({ ...current, visible: orderedModels([...current.visible, option.id]) }))
         } else {
-          await setState(agent, current => {
-            if (current.model === option.id) {
-              throw new Error(`OpenCode 模型 "${requested}" 是当前调用模型，不能从显示菜单隐藏；请先切换到其它模型。`)
-            }
-            return { ...current, visible: current.visible.filter(id => id !== option.id) }
-          })
+          await setState(agent, current => ({
+            ...current,
+            visible: current.visible.filter(id => id !== option.id),
+            allowed: current.allowed.filter(id => id !== option.id),
+          }))
         }
         return { kind: 'success', text: stateText(agent) }
       }
@@ -1558,9 +1590,9 @@ export async function apply(ctx, rawConfig = {}) {
           const current = getState(agent)
           const all = current.visible.map(id => {
             const option = optionOf(id)
-            return `${option?.label ?? id} <${id}>${id === current.model ? '（当前调用）' : ''}`
+            return `${option?.label ?? id} <${id}>${current.allowed.includes(id) ? '（已允许委派）' : '（未允许委派）'}`
           }).join('；')
-          return { kind: 'success', text: `当前菜单显示 ${current.visible.length}/${models.length} 个模型：${all || '（无）'}。使用 /opencode show <id>、hide <id>、visible all 或 visible default 调整。` }
+          return { kind: 'success', text: `初级菜单显示 ${current.visible.length}/${models.length} 个模型：${all || '（无）'}。使用 /opencode show <id>、hide <id>、visible all 或 visible default 调整显示设置；使用 /opencode allow <id>、disallow <id> 调整允许委派集合。` }
         }
         let requested
         if (args.length === 1 && (args[0] === 'all' || args[0] === 'default' || args[0] === 'reset')) {
@@ -1574,10 +1606,14 @@ export async function apply(ctx, rawConfig = {}) {
           if (unavailable) return { kind: 'error', text: `OpenCode 模型 "${unavailable}" 当前不可用，不能加入菜单。` }
           requested = args
         }
-        await setState(agent, current => ({ ...current, visible: orderedVisible(requested, current.model) }))
+        await setState(agent, current => ({
+          ...current,
+          visible: orderedModels(requested),
+          allowed: current.allowed.filter(id => requested.includes(id)),
+        }))
         return { kind: 'success', text: stateText(agent) }
       }
-      return { kind: 'error', text: '用法：/opencode [on|off|status|toggle|force <on|off|toggle|status>|model <id>|show <id>|hide <id>|visible <all|default|ids…>|refresh|doctor]' }
+      return { kind: 'error', text: '用法：/opencode [on|off|status|toggle|force <on|off|toggle|status>|model <id>|allow <id>|disallow <id>|show <id>|hide <id>|visible <all|default|ids…>|refresh|doctor]' }
     } catch (error) {
       return { kind: 'error', text: error instanceof Error ? error.message : String(error) }
     }

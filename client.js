@@ -140,6 +140,7 @@ window.__ModuleLoader__.load({
         models.push({ id: pair[0], label: typeof pair[1] === 'string' && pair[1] ? pair[1] : pair[0], available })
       }
       const visible = payload.mv.filter((id) => typeof id === 'string' && models.some((item) => item.id === id))
+      const allowed = (Array.isArray(payload.av) ? payload.av : visible).filter((id) => typeof id === 'string' && visible.includes(id))
       const selectedModel = typeof payload.m === 'string' && payload.m ? payload.m : null
       if (selectedModel && !visible.includes(selectedModel)) visible.push(selectedModel)
       const discovery = typeof payload.ds === 'string' && payload.ds
@@ -157,6 +158,7 @@ window.__ModuleLoader__.load({
         model: selectedModel,
         models,
         visible,
+        allowed,
         discovery,
         jobTokens: decodeJobTokens(payload.ju),
       }
@@ -847,6 +849,7 @@ window.__ModuleLoader__.load({
       const [model, setModel] = React.useState(null)
       const [models, setModels] = React.useState([])
       const [visible, setVisible] = React.useState([])
+      const [allowed, setAllowed] = React.useState([])
       const [forceDelegate, setForceDelegate] = React.useState(false)
       const [discovery, setDiscovery] = React.useState(null)
       const [busy, setBusy] = React.useState(null)
@@ -886,6 +889,7 @@ window.__ModuleLoader__.load({
         setModel(payload.model)
         setModels(payload.models)
         setVisible(payload.visible)
+        setAllowed(payload.allowed || [])
         setForceDelegate(payload.forceDelegate === true)
         setDiscovery(payload.discovery || null)
         setError(null)
@@ -907,6 +911,7 @@ window.__ModuleLoader__.load({
           setSettingsOpenState(false)
           setMenuStyleState({})
           setForceDelegate(false)
+          setAllowed([])
           writeSessionUi(sessionId, uiRef.current)
         }
         setStatus('loading')
@@ -1025,7 +1030,7 @@ window.__ModuleLoader__.load({
         })()
       }, [getCommands, sessionId, busy, status, error, forceDelegate, load, applyPayload])
 
-      const chooseModel = React.useCallback((id) => {
+      const toggleAllowed = React.useCallback((id) => {
         if (!sessionId || busy || status === 'loading' || status === 'error') return
         if (error !== null) { load(); return }
         const candidate = models.find((item) => item.id === id)
@@ -1033,31 +1038,28 @@ window.__ModuleLoader__.load({
           setError('该模型不在本机 OpenCode 的可用模型列表中。请检查 OpenCode 登录/权限，或修改插件配置的 models。')
           return
         }
-        if (id === model) { setMenuOpen(false); return }
+        const next = !allowed.includes(id)
         const epoch = epochRef.current
-        setBusy('model:' + id)
+        setBusy('allow:' + id)
         setError(null)
         ;(async () => {
           try {
-            await runCommand(requireCommands(getCommands), sessionId, '/opencode model ' + id)
+            await runCommand(requireCommands(getCommands), sessionId, '/opencode ' + (next ? 'allow ' : 'disallow ') + id)
             if (epochRef.current !== epoch) return
-            setModel(id)
-            let refreshed = true
+            setAllowed(next ? [...allowed, id] : allowed.filter(item => item !== id))
             try {
               const fresh = await readState(requireCommands(getCommands), sessionId)
               if (epochRef.current === epoch) applyPayload(fresh)
             } catch (refreshError) {
-              refreshed = false
-              if (epochRef.current === epoch) setError('已选择，但刷新状态失败：' + errorMessage(refreshError))
+              if (epochRef.current === epoch) setError('已更新允许模型，但刷新状态失败：' + errorMessage(refreshError))
             }
-            if (epochRef.current === epoch && refreshed) setMenuOpen(false)
           } catch (failure) {
             if (epochRef.current === epoch) setError(errorMessage(failure))
           } finally {
             if (epochRef.current === epoch) setBusy(null)
           }
         })()
-      }, [getCommands, sessionId, busy, status, error, model, models, load, applyPayload])
+      }, [getCommands, sessionId, busy, status, error, allowed, models, load, applyPayload])
 
       const changeVisibility = React.useCallback((line) => {
         if (!sessionId || busy || status === 'loading' || status === 'error') return
@@ -1147,14 +1149,14 @@ window.__ModuleLoader__.load({
       const availableCount = models.filter((option) => option.available !== false).length
       const allAvailableShown = models.every((option) => option.available === false || visible.includes(option.id))
       const accent = hasError || status === 'error' ? COLORS.error : enabled ? COLORS.success : COLORS.secondary
-      const selectedLabel = model
-        ? ((models.find((item) => item.id === model) || {}).label || model)
-        : 'OpenCode CLI 默认'
-      const scopeLabel = visible.length === 0
+      const labelOfId = (id) => (models.find((item) => item.id === id) || {}).label || id
+      const selectedLabel = model ? labelOfId(model) : 'OpenCode CLI 默认'
+      const allowedLabel = allowed.length === 0
         ? '未允许任何模型'
-        : visible.length === 1
-          ? '仅允许 ' + (model ? selectedLabel : ((models.find((item) => item.id === visible[0]) || {}).label || visible[0]))
-          : '允许 ' + visible.length + ' 个模型'
+        : allowed.length === 1
+          ? '仅允许 ' + labelOfId(allowed[0])
+          : '允许 ' + allowed.length + ' 个模型'
+      const scopeLabel = allowedLabel
       let label = 'OpenCode …'
       if (hasError || status === 'error') label = 'OpenCode 重试'
       else if (status === 'on') label = 'OpenCode 开'
@@ -1163,8 +1165,8 @@ window.__ModuleLoader__.load({
       let tip
       if (status === 'loading') tip = '正在读取当前会话的 OpenCode 开关与 CLI 调用模型…'
       else if (hasError || status === 'error') tip = (status === 'error' ? '读取 OpenCode 状态失败：' : 'OpenCode 操作失败：') + (error || '未知错误') + '。点击重试。'
-      else if (status === 'on') tip = 'OpenCode 已开启（仅当前会话）· CLI 模型：' + selectedLabel + ' · ' + scopeLabel + (forceDelegate ? ' · 强制委派已开启' : '') + '。点击关闭主模型的 CLI 调用；点右侧箭头选择调用模型或设置强制委派。'
-      else tip = 'OpenCode 已关闭（仅当前会话）· 已选 CLI 模型：' + selectedLabel + ' · ' + scopeLabel + '。点击允许主模型调用 CLI；点右侧箭头选择调用模型。'
+      else if (status === 'on') tip = 'OpenCode 已开启（仅当前会话）· ' + scopeLabel + (forceDelegate ? ' · 强制委派已开启' : '') + '。点击关闭主模型的 CLI 调用；点右侧箭头勾选允许主模型委派的模型或设置强制委派。'
+      else tip = 'OpenCode 已关闭（仅当前会话）· ' + scopeLabel + '。点击允许主模型调用 CLI；点右侧箭头勾选允许主模型委派的模型。'
 
       const mainStyle = Object.assign({}, pillBase, {
         gap: '6px',
@@ -1232,7 +1234,7 @@ window.__ModuleLoader__.load({
       const errorNotice = hasError
         ? React.createElement('div', { key: 'error', role: 'alert', style: { marginTop: '10px', padding: '7px 8px', borderRadius: '7px', background: 'color-mix(in srgb, ' + COLORS.error + ' 9%, transparent)', color: COLORS.error, fontSize: '11.5px', lineHeight: '16px', wordBreak: 'break-word' } }, error)
         : null
-      const footer = React.createElement('div', { key: 'footer', style: { marginTop: '12px', paddingTop: '9px', borderTop: '1px solid ' + COLORS.subtle, fontSize: '11px', lineHeight: '16px', color: COLORS.secondary } }, '显示设置勾选的模型就是主模型可委派的允许集合；默认仅勾选当前模型。只切换 OpenCode CLI 的调用模型与委派模式，不改变当前 DSH 主模型。强制委派开启时，用户提出 2 个及以上可同步步骤，模型必须立即开始委派。同一 lane 会复用持久会话，达到上下文预算后自动交接。')
+      const footer = React.createElement('div', { key: 'footer', style: { marginTop: '12px', paddingTop: '9px', borderTop: '1px solid ' + COLORS.subtle, fontSize: '11px', lineHeight: '16px', color: COLORS.secondary } }, '显示设置决定哪些模型出现在初级菜单；初级菜单中勾选（可多选）的模型才允许主模型委派。只勾一个则只能委派该模型，勾多个时主模型按任务在已勾选模型中分配。只切换 OpenCode CLI 的调用模型与委派模式，不改变当前 DSH 主模型。强制委派开启时，用户提出 2 个及以上可同步步骤，模型必须立即开始委派。同一 lane 会复用持久会话，达到上下文预算后自动交接。')
       const smallButton = {
         type: 'button',
         style: Object.assign({}, pillBase, {
@@ -1342,40 +1344,41 @@ window.__ModuleLoader__.load({
         forceSection,
         React.createElement('div', { key: 'section-row', style: { display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: '8px', marginBottom: '6px' } },
           React.createElement('div', { key: 'section', style: { minWidth: 0, display: 'flex', flexDirection: 'column', gap: '2px' } },
-            React.createElement('div', { style: { fontSize: '11px', lineHeight: '16px', fontWeight: 600, letterSpacing: '0.02em', color: COLORS.secondary } }, '当前 CLI 模型'),
-            React.createElement('div', { 'data-opencode-model-scope': '', 'data-scope': visible.length > 1 ? 'multiple' : 'single', style: { fontSize: '10.5px', lineHeight: '15px', fontWeight: 600, color: COLORS.secondary } }, scopeLabel)
+            React.createElement('div', { style: { fontSize: '11px', lineHeight: '16px', fontWeight: 600, letterSpacing: '0.02em', color: COLORS.secondary } }, '允许主模型委派的模型（可多选）'),
+            React.createElement('div', { 'data-opencode-model-scope': '', 'data-scope': allowed.length > 1 ? 'multiple' : allowed.length === 1 ? 'single' : 'none', style: { fontSize: '10.5px', lineHeight: '15px', fontWeight: 600, color: COLORS.secondary } }, scopeLabel)
           ),
           React.createElement('button', Object.assign({}, smallButton, {
             key: 'settings',
             'data-opencode-settings': '',
             disabled: loading || busy !== null,
             onClick: openSettings,
-            title: '选择主模型可委派的模型集合（显示设置）',
+            title: '总菜单：选择哪些模型出现在初级菜单',
             style: Object.assign({}, smallButton.style, { flex: 'none', cursor: loading || busy !== null ? 'default' : 'pointer' }),
           }), '显示设置 ' + visible.length + '/' + models.length)
         ),
-        models.some((option) => option.id === model && option.available === false)
-          ? React.createElement('div', { key: 'unavailable-selected', role: 'status', style: { marginBottom: '7px', padding: '7px 8px', borderRadius: '7px', background: 'color-mix(in srgb, ' + COLORS.error + ' 9%, transparent)', color: COLORS.error, fontSize: '11.5px', lineHeight: '16px' } }, '当前模型在本机 OpenCode 中不可用。请检查 OpenCode 登录/权限，或在插件配置修改 model / models。')
+        React.createElement('div', { key: 'picker-help', style: { marginBottom: '7px', fontSize: '11px', lineHeight: '16px', color: COLORS.secondary } }, '勾选允许委派的模型（可多选）。只勾一个时只能委派该模型；勾多个时主模型按任务与模型能力在已勾选模型中分配。'),
+        allowed.some((id) => (models.find((option) => option.id === id) || {}).available === false)
+          ? React.createElement('div', { key: 'unavailable-selected', role: 'status', style: { marginBottom: '7px', padding: '7px 8px', borderRadius: '7px', background: 'color-mix(in srgb, ' + COLORS.error + ' 9%, transparent)', color: COLORS.error, fontSize: '11.5px', lineHeight: '16px' } }, '已勾选的模型中有本机不可用项。请检查 OpenCode 登录/权限，或在显示设置/配置中调整。')
           : null,
-        React.createElement('div', { key: 'models', role: 'group', 'aria-label': 'OpenCode CLI 调用模型', 'data-opencode-shown-count': String(shownModels.length), style: { display: 'flex', flexDirection: 'column', gap: '4px' } },
+        React.createElement('div', { key: 'models', role: 'group', 'aria-label': '允许主模型委派的 OpenCode 模型', 'data-opencode-shown-count': String(shownModels.length), style: { display: 'flex', flexDirection: 'column', gap: '4px' } },
           shownModels.length === 0
-            ? React.createElement('div', { style: { padding: '8px 0', fontSize: '12px', color: COLORS.secondary } }, '当前没有显示任何模型。请打开“显示设置”勾选要用的模型。')
+            ? React.createElement('div', { style: { padding: '8px 0', fontSize: '12px', color: COLORS.secondary } }, '初级菜单没有模型。请打开“显示设置”勾选要出现在这里的模型。')
             : shownModels.map((option) => {
-              const selected = option.id === model
-              const optionBusy = busy === 'model:' + option.id
+              const checked = allowed.includes(option.id)
+              const optionBusy = busy === 'allow:' + option.id
               const unavailable = option.available === false
               const disabled = loading || busy !== null || unavailable
               return React.createElement('button', {
                 key: option.id,
                 type: 'button',
-                role: 'menuitemradio',
-                'aria-checked': selected,
-                'data-opencode-model': option.id,
-                'data-selected': selected ? 'true' : 'false',
+                role: 'checkbox',
+                'aria-checked': checked,
+                'data-opencode-allowed-model': option.id,
+                'data-allowed': checked ? 'true' : 'false',
                 'data-available': option.available === null ? 'unknown' : String(option.available),
                 disabled,
-                title: unavailable ? option.id + '（本机 OpenCode 未提供）' : option.id,
-                onClick: () => chooseModel(option.id),
+                title: unavailable ? option.id + '（本机 OpenCode 未提供）' : (checked ? '取消允许委派：' : '允许主模型委派：') + option.id,
+                onClick: () => toggleAllowed(option.id),
                 onMouseDown: (event) => event.preventDefault(),
                 style: {
                   display: 'flex',
@@ -1384,8 +1387,8 @@ window.__ModuleLoader__.load({
                   width: '100%',
                   padding: '7px 8px',
                   borderRadius: '8px',
-                  border: '1px solid ' + (selected ? 'color-mix(in srgb, ' + COLORS.brand + ' 45%, transparent)' : 'transparent'),
-                  background: selected ? 'color-mix(in srgb, ' + COLORS.brand + ' 9%, transparent)' : 'transparent',
+                  border: '1px solid ' + (checked ? 'color-mix(in srgb, ' + COLORS.brand + ' 45%, transparent)' : 'transparent'),
+                  background: checked ? 'color-mix(in srgb, ' + COLORS.brand + ' 9%, transparent)' : 'transparent',
                   color: COLORS.primary,
                   textAlign: 'left',
                   cursor: disabled ? 'default' : 'pointer',
@@ -1395,10 +1398,22 @@ window.__ModuleLoader__.load({
               },
               React.createElement('span', {
                 'aria-hidden': 'true',
-                style: { width: '14px', height: '14px', flex: 'none', boxSizing: 'border-box', borderRadius: '999px', border: '1.5px solid ' + (selected ? COLORS.brand : COLORS.border), display: 'inline-flex', alignItems: 'center', justifyContent: 'center', background: 'transparent' },
-              }, selected ? React.createElement('span', { style: { width: '7px', height: '7px', borderRadius: '999px', background: COLORS.brand } }) : null),
+                'data-opencode-allowed-box': '',
+                style: { width: '16px', height: '16px', flex: 'none', boxSizing: 'border-box', borderRadius: '5px', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', border: '1.5px solid ' + (checked ? '#2563eb' : COLORS.border), background: checked ? '#2563eb' : 'transparent', color: '#ffffff' },
+              }, checked
+                ? React.createElement('svg', {
+                    'data-opencode-allowed-checkmark': '',
+                    'aria-hidden': 'true',
+                    width: '11', height: '11', viewBox: '0 0 12 12',
+                    style: { display: 'block', flex: 'none' },
+                  }, React.createElement('path', {
+                    d: 'M2.2 6.2 L4.8 8.8 L9.8 3.2',
+                    fill: 'none', stroke: '#ffffff', strokeWidth: '1.9',
+                    strokeLinecap: 'round', strokeLinejoin: 'round',
+                  }))
+                : null),
               React.createElement('span', { style: { minWidth: 0, display: 'flex', flexDirection: 'column', gap: '2px' } },
-                React.createElement('span', { style: { fontSize: '12.5px', lineHeight: '17px', fontWeight: selected ? 600 : 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, option.label, unavailable ? React.createElement('span', { style: { marginLeft: '6px', fontSize: '10.5px', fontWeight: 500, color: COLORS.error } }, '本机不可用') : null),
+                React.createElement('span', { style: { fontSize: '12.5px', lineHeight: '17px', fontWeight: checked ? 600 : 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, option.label, unavailable ? React.createElement('span', { style: { marginLeft: '6px', fontSize: '10.5px', fontWeight: 500, color: COLORS.error } }, '本机不可用') : null),
                 React.createElement('span', { style: { fontSize: '10.5px', lineHeight: '14px', color: COLORS.secondary, fontFamily: 'ui-monospace, SFMono-Regular, Consolas, monospace', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, option.id)
               ))
             })
@@ -1418,7 +1433,7 @@ window.__ModuleLoader__.load({
           }), '← 返回模型选择'),
           React.createElement('span', { key: 'count', style: { fontSize: '11px', color: COLORS.secondary } }, '已显示 ' + visible.length + ' / ' + models.length)
         ),
-        React.createElement('div', { key: 'settings-help', 'data-opencode-settings-help': '', style: { marginBottom: '7px', fontSize: '11px', lineHeight: '16px', color: COLORS.secondary } }, '勾选的模型就是主模型可委派的允许集合，也会出现在调用菜单；返回上一层点击单选项即设为当前调用模型。正在调用的模型会保留在菜单中。完整列表可滚动；点“显示全部可用”可一次勾选本机模型。'),
+        React.createElement('div', { key: 'settings-help', 'data-opencode-settings-help': '', style: { marginBottom: '7px', fontSize: '11px', lineHeight: '16px', color: COLORS.secondary } }, '总菜单勾选的模型会出现在初级菜单；回到初级菜单再勾选允许主模型委派的模型（可多选）。只有初级菜单中二次勾选的模型才允许主模型委派；取消这里的显示会同时从允许委派集合移除。'),
         React.createElement('div', { key: 'settings-actions', style: { display: 'flex', gap: '6px', flexWrap: 'wrap', marginBottom: '8px' } },
           React.createElement('button', Object.assign({}, smallButton, {
             key: 'all',
@@ -1446,13 +1461,14 @@ window.__ModuleLoader__.load({
         React.createElement('div', { key: 'settings-list', role: 'group', 'aria-label': '显示在调用菜单中的 OpenCode 模型', style: { display: 'flex', flexDirection: 'column', gap: '3px' } },
           models.map((option) => {
             const shown = visible.includes(option.id)
+            const allowedModel = allowed.includes(option.id)
             const active = option.id === model
             const unavailable = option.available === false
-            const locked = active || (!shown && unavailable)
+            const locked = !shown && unavailable
             const disabled = loading || busy !== null || locked
-            const title = active
-              ? '当前调用模型会保留在菜单中'
-              : (!shown && unavailable ? '本机不可用，无法加入显示列表' : (shown ? '取消显示：' : '勾选以在调用菜单显示：') + option.id)
+            const title = !shown && unavailable
+              ? '本机不可用，无法加入显示列表'
+              : (shown ? '取消显示（同时从允许集合移除）：' : '勾选以在初级菜单显示：') + option.id
             return React.createElement('button', {
               key: option.id,
               type: 'button',
@@ -1460,6 +1476,7 @@ window.__ModuleLoader__.load({
               'aria-checked': shown,
               'data-opencode-visible-model': option.id,
               'data-visible': String(shown),
+              'data-allowed': String(allowedModel),
               'data-active': String(active),
               'data-available': option.available === null ? 'unknown' : String(option.available),
               disabled,
@@ -1473,7 +1490,7 @@ window.__ModuleLoader__.load({
                 background: shown ? 'color-mix(in srgb, ' + COLORS.brand + ' 7%, transparent)' : 'transparent',
                 color: COLORS.primary, textAlign: 'left', font: 'inherit',
                 cursor: disabled ? 'default' : 'pointer',
-                opacity: busy === 'visibility' ? 0.55 : (disabled && !active ? 0.48 : 1),
+                opacity: busy === 'visibility' ? 0.55 : (disabled ? 0.48 : 1),
               },
             },
             React.createElement('span', {
@@ -1499,8 +1516,8 @@ window.__ModuleLoader__.load({
                 }))
               : null),
             React.createElement('span', { style: { minWidth: 0, display: 'flex', flexDirection: 'column', gap: '2px' } },
-              React.createElement('span', { style: { fontSize: '12.5px', lineHeight: '17px', fontWeight: active ? 600 : 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, option.label,
-                active ? React.createElement('span', { style: { marginLeft: '6px', fontSize: '10.5px', fontWeight: 600, color: COLORS.brand } }, '当前调用') : null,
+              React.createElement('span', { style: { fontSize: '12.5px', lineHeight: '17px', fontWeight: allowedModel ? 600 : 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, option.label,
+                allowedModel ? React.createElement('span', { style: { marginLeft: '6px', fontSize: '10.5px', fontWeight: 600, color: COLORS.brand } }, '已允许委派') : null,
                 unavailable ? React.createElement('span', { style: { marginLeft: '6px', fontSize: '10.5px', fontWeight: 500, color: COLORS.error } }, '本机不可用') : null),
               React.createElement('span', { style: { fontSize: '10.5px', lineHeight: '14px', color: COLORS.secondary, fontFamily: 'ui-monospace, SFMono-Regular, Consolas, monospace', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, option.id)
             ))
@@ -1521,7 +1538,7 @@ window.__ModuleLoader__.load({
         'data-status': status,
         'data-force-delegate': forceDelegate ? 'on' : 'off',
         'data-model': model || '',
-        'data-model-scope': visible.length > 1 ? 'multiple' : 'single',
+        'data-model-scope': allowed.length > 1 ? 'multiple' : allowed.length === 1 ? 'single' : 'none',
         style: { display: 'inline-flex', alignItems: 'center', position: 'relative' },
       },
       React.createElement('button', {
