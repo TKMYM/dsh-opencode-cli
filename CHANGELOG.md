@@ -9,6 +9,7 @@
 - **默认值**：新会话显示设置只勾选默认模型（本机即 `opencode-go/deepseek-v4.1-flash` 1214），调用菜单显示“仅允许 1214”；用户勾选更多模型后才扩大允许集合。`/opencode visible default` 也恢复为只含默认模型（并保留当前调用模型）。
 - **界面**：移除新按钮与确认框；选择器旁显示“仅允许 X”或“允许 N 个模型”；显示设置帮助明确“勾选的模型就是主模型可委派的允许集合”。
 - **验证**：`npm test` 五套件通过；Host/Client 回归覆盖默认仅勾选 1214、勾选/取消扩大或收窄允许集合、旧 schema 后端拒绝、排队任务收窄后不启动、不可用模型与 provider 拒绝；隔离 Host 替身（4 模型、默认只勾 1214）确认请求 Fast/Kimi/GLM 时 spawn=0、job=0，省略模型与 `delegate_to_opencode` 均启动 `--model opencode-go/deepseek-v4.1-flash`；显示设置勾选 Kimi 后允许集合变为两项且可启动 Kimi；取消勾选后旧 schema 再次被拒绝且 spawn=0。版本递增为 `1.1.0-beta.26.12.31-4`。
+- **市场同步**：`docs/market/index.json` 固定到 `1.1.0-beta.26.12.31-4` / `ad9d2976c761ca637dc624be47faa7ed80726a26`；Issue #1353 原回复更新为两层模型选择与默认仅勾选 1214 的说明。
 
 ## 1.1.0-beta.26.12.31-3 — 2026-12-31
 
