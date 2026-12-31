@@ -154,7 +154,6 @@ window.__ModuleLoader__.load({
       return {
         enabled,
         forceDelegate: enabled && payload.f === 1,
-        multiModel: enabled && payload.r === 1,
         model: selectedModel,
         models,
         visible,
@@ -849,8 +848,6 @@ window.__ModuleLoader__.load({
       const [models, setModels] = React.useState([])
       const [visible, setVisible] = React.useState([])
       const [forceDelegate, setForceDelegate] = React.useState(false)
-      const [multiModel, setMultiModel] = React.useState(false)
-      const [confirmMultiModel, setConfirmMultiModel] = React.useState(false)
       const [discovery, setDiscovery] = React.useState(null)
       const [busy, setBusy] = React.useState(null)
       const [error, setError] = React.useState(null)
@@ -890,8 +887,6 @@ window.__ModuleLoader__.load({
         setModels(payload.models)
         setVisible(payload.visible)
         setForceDelegate(payload.forceDelegate === true)
-        setMultiModel(payload.multiModel === true)
-        setConfirmMultiModel(false)
         setDiscovery(payload.discovery || null)
         setError(null)
       }, [])
@@ -912,8 +907,6 @@ window.__ModuleLoader__.load({
           setSettingsOpenState(false)
           setMenuStyleState({})
           setForceDelegate(false)
-          setMultiModel(false)
-          setConfirmMultiModel(false)
           writeSessionUi(sessionId, uiRef.current)
         }
         setStatus('loading')
@@ -991,11 +984,7 @@ window.__ModuleLoader__.load({
             await runCommand(requireCommands(getCommands), sessionId, '/opencode ' + (next ? 'on' : 'off'))
             if (epochRef.current !== epoch) return
             setStatus(next ? 'on' : 'off')
-            if (!next) {
-              setForceDelegate(false)
-              setMultiModel(false)
-              setConfirmMultiModel(false)
-            }
+            if (!next) setForceDelegate(false)
             try {
               const fresh = await readState(requireCommands(getCommands), sessionId)
               if (epochRef.current === epoch) applyPayload(fresh)
@@ -1035,68 +1024,6 @@ window.__ModuleLoader__.load({
           }
         })()
       }, [getCommands, sessionId, busy, status, error, forceDelegate, load, applyPayload])
-
-      const toggleMultiModel = React.useCallback(() => {
-        if (!sessionId || busy || status !== 'on') return
-        if (error !== null) { load(); return }
-        if (!multiModel) {
-          if (visible.length === 0) {
-            setError('当前没有显示任何模型。请先在“显示设置”勾选至少一个可用模型，再开启多模型路由。')
-            return
-          }
-          setConfirmMultiModel(true)
-          return
-        }
-        const epoch = epochRef.current
-        setBusy('route')
-        setError(null)
-        ;(async () => {
-          try {
-            await runCommand(requireCommands(getCommands), sessionId, '/opencode route off')
-            if (epochRef.current !== epoch) return
-            setMultiModel(false)
-            setConfirmMultiModel(false)
-            try {
-              const fresh = await readState(requireCommands(getCommands), sessionId)
-              if (epochRef.current === epoch) applyPayload(fresh)
-            } catch (refreshError) {
-              if (epochRef.current === epoch) setError('已关闭多模型路由，但刷新状态失败：' + errorMessage(refreshError))
-            }
-          } catch (failure) {
-            if (epochRef.current === epoch) setError(errorMessage(failure))
-          } finally {
-            if (epochRef.current === epoch) setBusy(null)
-          }
-        })()
-      }, [getCommands, sessionId, busy, status, error, multiModel, visible, load, applyPayload])
-
-      const confirmMultiModelOn = React.useCallback(() => {
-        if (!sessionId || busy || status !== 'on') return
-        if (error !== null) { load(); return }
-        const epoch = epochRef.current
-        setBusy('route')
-        setError(null)
-        ;(async () => {
-          try {
-            await runCommand(requireCommands(getCommands), sessionId, '/opencode route on')
-            if (epochRef.current !== epoch) return
-            setMultiModel(true)
-            setConfirmMultiModel(false)
-            try {
-              const fresh = await readState(requireCommands(getCommands), sessionId)
-              if (epochRef.current === epoch) applyPayload(fresh)
-            } catch (refreshError) {
-              if (epochRef.current === epoch) setError('已开启多模型路由，但刷新状态失败：' + errorMessage(refreshError))
-            }
-          } catch (failure) {
-            if (epochRef.current === epoch) setError(errorMessage(failure))
-          } finally {
-            if (epochRef.current === epoch) setBusy(null)
-          }
-        })()
-      }, [getCommands, sessionId, busy, status, error, load, applyPayload])
-
-      const cancelMultiModel = React.useCallback(() => setConfirmMultiModel(false), [])
 
       const chooseModel = React.useCallback((id) => {
         if (!sessionId || busy || status === 'loading' || status === 'error') return
@@ -1223,10 +1150,11 @@ window.__ModuleLoader__.load({
       const selectedLabel = model
         ? ((models.find((item) => item.id === model) || {}).label || model)
         : 'OpenCode CLI 默认'
-      const allowedCount = multiModel ? visible.length : (model ? 1 : 0)
-      const scopeLabel = multiModel
-        ? '多模型路由 · ' + allowedCount + ' 个模型'
-        : '仅使用 ' + (model ? selectedLabel : '当前模型')
+      const scopeLabel = visible.length === 0
+        ? '未允许任何模型'
+        : visible.length === 1
+          ? '仅允许 ' + (model ? selectedLabel : ((models.find((item) => item.id === visible[0]) || {}).label || visible[0]))
+          : '允许 ' + visible.length + ' 个模型'
       let label = 'OpenCode …'
       if (hasError || status === 'error') label = 'OpenCode 重试'
       else if (status === 'on') label = 'OpenCode 开'
@@ -1304,7 +1232,7 @@ window.__ModuleLoader__.load({
       const errorNotice = hasError
         ? React.createElement('div', { key: 'error', role: 'alert', style: { marginTop: '10px', padding: '7px 8px', borderRadius: '7px', background: 'color-mix(in srgb, ' + COLORS.error + ' 9%, transparent)', color: COLORS.error, fontSize: '11.5px', lineHeight: '16px', wordBreak: 'break-word' } }, error)
         : null
-      const footer = React.createElement('div', { key: 'footer', style: { marginTop: '12px', paddingTop: '9px', borderTop: '1px solid ' + COLORS.subtle, fontSize: '11px', lineHeight: '16px', color: COLORS.secondary } }, '默认仅使用当前 CLI 模型；开启“允许主模型在指定模型中选择”后，主模型才可在显示设置勾选的模型中按任务选择。只切换 OpenCode CLI 的调用模型与委派模式，不改变当前 DSH 主模型。强制委派开启时，用户提出 2 个及以上可同步步骤，模型必须立即开始委派。同一 lane 会复用持久会话，达到上下文预算后自动交接。')
+      const footer = React.createElement('div', { key: 'footer', style: { marginTop: '12px', paddingTop: '9px', borderTop: '1px solid ' + COLORS.subtle, fontSize: '11px', lineHeight: '16px', color: COLORS.secondary } }, '显示设置勾选的模型就是主模型可委派的允许集合；默认仅勾选当前模型。只切换 OpenCode CLI 的调用模型与委派模式，不改变当前 DSH 主模型。强制委派开启时，用户提出 2 个及以上可同步步骤，模型必须立即开始委派。同一 lane 会复用持久会话，达到上下文预算后自动交接。')
       const smallButton = {
         type: 'button',
         style: Object.assign({}, pillBase, {
@@ -1409,110 +1337,20 @@ window.__ModuleLoader__.load({
         )
         : null
 
-      const multiModelSection = enabled
-        ? React.createElement('div', { key: 'multi-model', style: { marginBottom: '9px' } },
-            React.createElement('button', {
-              type: 'button',
-              role: 'switch',
-              'aria-checked': multiModel,
-              'data-opencode-multi-model': '',
-              disabled: loading || busy !== null,
-              title: multiModel
-                ? '点击关闭多模型路由；关闭后仅使用当前 CLI 模型'
-                : '开启后允许主模型在显示设置勾选的模型中按任务选择；开启前会列出实际允许集合供确认',
-              onClick: toggleMultiModel,
-              onMouseDown: (event) => event.preventDefault(),
-              style: {
-                display: 'flex', alignItems: 'center', gap: '9px', width: '100%',
-                boxSizing: 'border-box', padding: '8px 9px',
-                borderRadius: '9px',
-                border: '1px solid ' + (multiModel ? 'color-mix(in srgb, ' + COLORS.brand + ' 42%, transparent)' : COLORS.border),
-                background: multiModel ? 'color-mix(in srgb, ' + COLORS.brand + ' 8%, transparent)' : COLORS.surface,
-                color: COLORS.primary, textAlign: 'left', font: 'inherit',
-                cursor: loading || busy !== null ? 'default' : 'pointer',
-                opacity: busy === 'route' ? 0.6 : 1,
-              },
-            },
-            React.createElement('span', {
-              'aria-hidden': 'true',
-              'data-opencode-multi-model-box': '',
-              style: {
-                width: '16px', height: '16px', flex: 'none', boxSizing: 'border-box',
-                borderRadius: '5px', display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-                border: '1.5px solid ' + (multiModel ? '#2563eb' : COLORS.border),
-                background: multiModel ? '#2563eb' : 'transparent',
-                color: '#ffffff',
-              },
-            }, multiModel
-              ? React.createElement('svg', {
-                  'data-opencode-multi-model-checkmark': '',
-                  'aria-hidden': 'true',
-                  width: '11', height: '11', viewBox: '0 0 12 12',
-                  style: { display: 'block', flex: 'none' },
-                }, React.createElement('path', {
-                  d: 'M2.2 6.2 L4.8 8.8 L9.8 3.2',
-                  fill: 'none', stroke: '#ffffff', strokeWidth: '1.9',
-                  strokeLinecap: 'round', strokeLinejoin: 'round',
-                }))
-              : null),
-            React.createElement('span', { style: { minWidth: 0, flex: '1', display: 'flex', flexDirection: 'column', gap: '2px' } },
-              React.createElement('span', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px' } },
-                React.createElement('span', { 'data-opencode-multi-model-label': '', style: { fontSize: '12.5px', lineHeight: '17px', fontWeight: 600, color: COLORS.primary } }, '允许主模型在指定模型中选择'),
-                React.createElement('span', { 'data-opencode-multi-model-status': '', style: { flex: 'none', fontSize: '10.5px', lineHeight: '15px', fontWeight: 600, color: multiModel ? COLORS.brand : COLORS.secondary } }, multiModel ? '已开启' : '未开启')
-              ),
-              React.createElement('span', { style: { fontSize: '11px', lineHeight: '15.5px', color: COLORS.secondary } }, '默认关闭：仅使用当前模型。开启后可指定多个允许模型，由主模型按任务选择。')
-            )
-          ),
-          confirmMultiModel
-            ? React.createElement('div', {
-                key: 'multi-model-confirm',
-                role: 'alertdialog',
-                'data-opencode-multi-model-confirm': '',
-                style: { marginTop: '7px', padding: '8px 9px', borderRadius: '9px', border: '1px solid color-mix(in srgb, ' + COLORS.brand + ' 35%, transparent)', background: 'color-mix(in srgb, ' + COLORS.brand + ' 6%, transparent)', fontSize: '11.5px', lineHeight: '17px', color: COLORS.primary },
-              },
-              React.createElement('div', { style: { fontWeight: 600, marginBottom: '4px' } }, '确认开启多模型路由？'),
-              React.createElement('div', { 'data-opencode-multi-model-confirm-list': '', style: { color: COLORS.secondary, marginBottom: '7px' } },
-                '实际允许的模型（' + visible.length + ' 个）：' + (visible.map(id => {
-                  const option = models.find(item => item.id === id)
-                  return (option ? option.label : id) + ' <' + id + '>'
-                }).join('；') || '（无）') + '。主模型只能在这些模型中选择；当前模型必须保留在允许集合中。'
-              ),
-              React.createElement('div', { style: { display: 'flex', gap: '6px', flexWrap: 'wrap' } },
-                React.createElement('button', Object.assign({}, smallButton, {
-                  key: 'confirm',
-                  'data-opencode-multi-model-confirm-on': '',
-                  disabled: busy !== null || visible.length === 0,
-                  onClick: confirmMultiModelOn,
-                  style: Object.assign({}, smallButton.style, { cursor: busy !== null || visible.length === 0 ? 'default' : 'pointer', fontWeight: 600 }),
-                }), busy === 'route' ? '正在开启…' : '确认开启（' + visible.length + ' 个模型）'),
-                React.createElement('button', Object.assign({}, smallButton, {
-                  key: 'cancel',
-                  'data-opencode-multi-model-confirm-cancel': '',
-                  disabled: busy !== null,
-                  onClick: cancelMultiModel,
-                  style: Object.assign({}, smallButton.style, { cursor: busy !== null ? 'default' : 'pointer' }),
-                }), '取消')
-              )
-            )
-            : null
-        )
-        : null
-
       const pickerChildren = [
         discoveryNotice,
         forceSection,
-        multiModelSection,
         React.createElement('div', { key: 'section-row', style: { display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: '8px', marginBottom: '6px' } },
           React.createElement('div', { key: 'section', style: { minWidth: 0, display: 'flex', flexDirection: 'column', gap: '2px' } },
             React.createElement('div', { style: { fontSize: '11px', lineHeight: '16px', fontWeight: 600, letterSpacing: '0.02em', color: COLORS.secondary } }, '当前 CLI 模型'),
-            React.createElement('div', { 'data-opencode-model-scope': '', 'data-scope': multiModel ? 'multi' : 'locked', style: { fontSize: '10.5px', lineHeight: '15px', fontWeight: 600, color: multiModel ? COLORS.brand : COLORS.secondary } }, scopeLabel)
+            React.createElement('div', { 'data-opencode-model-scope': '', 'data-scope': visible.length > 1 ? 'multiple' : 'single', style: { fontSize: '10.5px', lineHeight: '15px', fontWeight: 600, color: COLORS.secondary } }, scopeLabel)
           ),
           React.createElement('button', Object.assign({}, smallButton, {
             key: 'settings',
             'data-opencode-settings': '',
             disabled: loading || busy !== null,
             onClick: openSettings,
-            title: multiModel ? '选择多模型路由允许的模型集合' : '选择哪些 OpenCode 模型显示在调用菜单中（仅影响菜单显示）',
+            title: '选择主模型可委派的模型集合（显示设置）',
             style: Object.assign({}, smallButton.style, { flex: 'none', cursor: loading || busy !== null ? 'default' : 'pointer' }),
           }), '显示设置 ' + visible.length + '/' + models.length)
         ),
@@ -1580,11 +1418,7 @@ window.__ModuleLoader__.load({
           }), '← 返回模型选择'),
           React.createElement('span', { key: 'count', style: { fontSize: '11px', color: COLORS.secondary } }, '已显示 ' + visible.length + ' / ' + models.length)
         ),
-        React.createElement('div', { key: 'settings-help', 'data-opencode-settings-help': '', style: { marginBottom: '7px', fontSize: '11px', lineHeight: '16px', color: COLORS.secondary } },
-          multiModel
-            ? '多模型路由已开启：勾选的模型构成主模型可选的允许集合；当前调用模型必须保留在集合中，隐藏前请先切换到其它模型。返回上一层点击单选项可切换当前调用模型。'
-            : '当前为仅使用当前模型（锁定）：勾选只影响调用菜单显示，不会扩大主模型可调用范围。返回上一层点击单选项即切换唯一允许的模型；如需让主模型在多个模型中选择，请先开启“允许主模型在指定模型中选择”。'
-        ),
+        React.createElement('div', { key: 'settings-help', 'data-opencode-settings-help': '', style: { marginBottom: '7px', fontSize: '11px', lineHeight: '16px', color: COLORS.secondary } }, '勾选的模型就是主模型可委派的允许集合，也会出现在调用菜单；返回上一层点击单选项即设为当前调用模型。正在调用的模型会保留在菜单中。完整列表可滚动；点“显示全部可用”可一次勾选本机模型。'),
         React.createElement('div', { key: 'settings-actions', style: { display: 'flex', gap: '6px', flexWrap: 'wrap', marginBottom: '8px' } },
           React.createElement('button', Object.assign({}, smallButton, {
             key: 'all',
@@ -1617,7 +1451,7 @@ window.__ModuleLoader__.load({
             const locked = active || (!shown && unavailable)
             const disabled = loading || busy !== null || locked
             const title = active
-              ? (multiModel ? '多模型路由中当前调用模型必须保留在允许集合中；请先切换到其它模型再隐藏' : '当前调用模型会保留在菜单中')
+              ? '当前调用模型会保留在菜单中'
               : (!shown && unavailable ? '本机不可用，无法加入显示列表' : (shown ? '取消显示：' : '勾选以在调用菜单显示：') + option.id)
             return React.createElement('button', {
               key: option.id,
@@ -1686,9 +1520,8 @@ window.__ModuleLoader__.load({
         'data-opencode-control': '',
         'data-status': status,
         'data-force-delegate': forceDelegate ? 'on' : 'off',
-        'data-multi-model': multiModel ? 'on' : 'off',
         'data-model': model || '',
-        'data-model-scope': multiModel ? 'multi' : 'locked',
+        'data-model-scope': visible.length > 1 ? 'multiple' : 'single',
         style: { display: 'inline-flex', alignItems: 'center', position: 'relative' },
       },
       React.createElement('button', {

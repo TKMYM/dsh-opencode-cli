@@ -49,7 +49,6 @@ const DEFAULT_DISCOVERY_TIMEOUT_MS = 15_000
 const MAX_RECENT_JOB_TOKEN_ENTRIES = 32
 const LIVE_TOKEN_PUBLISH_MS = 200
 const MODEL_ROUTING_DESCRIPTION = 'MODEL ROUTING — Choose the model argument deliberately for every call from the models currently allowed in this session, based on task difficulty, required capability, and cost/latency. When two or more models are allowed the model argument is required on every opencode_run call; when only one model is allowed it is optional and falls back to that model. Do not route the simplest or mechanical work to the strongest, smartest, or most expensive model just because it is active or strongest; complex implementation or research should use a capable model rather than automatically the cheapest. If all delegated tasks are complex and only one allowed model can handle them, route all of those tasks to that model, but emit a separate opencode_run call per task/lane so each runs in its own CLI subprocess rather than one worker doing everything. The model argument changes only the OpenCode CLI model for that call, not the DSH main model.'
-const LOCKED_MODEL_DESCRIPTION = 'MODEL LOCK — This session is locked to the user-selected OpenCode CLI model. The model argument is optional and may be omitted or set only to that model; the Host rejects any other model before creating a job or starting the CLI. The model argument changes only the OpenCode CLI model for that call, not the DSH main model.'
 const NO_MODEL_DESCRIPTION = 'No valid OpenCode CLI model is available for this session; opencode_run fails until the user selects an available model or fixes the model configuration.'
 const DELEGATION_RECOVERY_GUIDANCE = [
   'QUALITY & RECOVERY — An acknowledgment-only reply, a request to restate the task, or a review that makes no required edits is INCOMPLETE, not success. Treat it as a failed delegation: do not accept it or continue prompting the same persistent lane; retry once in a fresh lowercase lane with a shorter declarative brief that names the first action, allowed files, deliverable, and exact verification command. Verify changed files and test results before reporting.',
@@ -189,10 +188,11 @@ function buildCatalog(config) {
     options.unshift({ id: configured, label: configured === 'opencode-go/deepseek-v4.1-flash' ? 'DeepSeek V4.1 Flash 1214' : labelFromId(configured), available: null })
     seen.add(configured)
   }
+  const defaultModel = configured ?? options[0]?.id
   return {
-    defaultModel: configured ?? options[0]?.id,
+    defaultModel,
     models: options,
-    defaultVisible: options.map(option => option.id),
+    defaultVisible: defaultModel ? [defaultModel] : [],
   }
 }
 
@@ -214,7 +214,6 @@ export async function apply(ctx, rawConfig = {}) {
   const defaultState = Object.freeze({
     enabled: true,
     forceDelegate: false,
-    multiModel: false,
     model: defaultModel,
     visible: Object.freeze([...defaultVisible]),
   })
@@ -654,11 +653,10 @@ export async function apply(ctx, rawConfig = {}) {
   const commandsOf = (agent) => agent?.ctx?.get?.('commands')
   const sameIds = (left, right) => left.length === right.length && left.every((id, index) => id === right[index])
 
-  /** 当前会话真正允许主模型使用的模型集合：锁定时只有活动模型，多模型模式取用户确认的显示集合。 */
+  /** 当前会话允许主模型使用的模型集合：即用户“显示设置”勾选的可见集合。 */
   function effectiveAllowedModels(state) {
-    const source = state.multiModel === true ? state.visible : [state.model]
     const ids = []
-    for (const id of Array.isArray(source) ? source : []) {
+    for (const id of Array.isArray(state.visible) ? state.visible : []) {
       if (typeof id !== 'string' || ids.includes(id)) continue
       if (!optionOf(id)) continue
       ids.push(id)
@@ -668,12 +666,10 @@ export async function apply(ctx, rawConfig = {}) {
 
   function modelScopeText(state) {
     const allowed = effectiveAllowedModels(state)
-    if (state.multiModel === true) {
-      const listed = allowed.map(id => `${labelOf(id)} (${id})`).join('；') || '（无）'
-      return `多模型路由（允许 ${allowed.length} 个模型：${listed}）`
-    }
-    const current = state.model === undefined ? '未选择' : `${labelOf(state.model)} (${state.model})`
-    return `仅使用当前模型 ${current}`
+    if (allowed.length === 0) return '未允许任何模型'
+    if (allowed.length === 1) return `仅允许 ${labelOf(allowed[0])} (${allowed[0]})`
+    const listed = allowed.map(id => `${labelOf(id)} (${id})`).join('；')
+    return `允许 ${allowed.length} 个模型：${listed}`
   }
 
   function assertModelAvailable(id) {
@@ -699,10 +695,7 @@ export async function apply(ctx, rawConfig = {}) {
         throw new Error(`未知的 OpenCode 模型 "${requestedModel}"；当前允许的模型：${allowed.join(', ')}`)
       }
       if (!allowed.includes(requestedModel)) {
-        if (state.multiModel === true) {
-          throw new Error(`OpenCode 模型 "${requestedModel}" 不在当前会话允许的模型集合中；请从以下模型中选择：${allowed.join(', ')}`)
-        }
-        throw new Error(`当前会话锁定使用 OpenCode 模型 "${state.model}"，不允许使用 "${requestedModel}"；请先在菜单中改选模型，或显式开启多模型路由。`)
+        throw new Error(`OpenCode 模型 "${requestedModel}" 不在当前会话允许的模型集合中；请从以下模型中选择：${allowed.join(', ')}`)
       }
       model = requestedModel
     } else {
@@ -722,9 +715,7 @@ export async function apply(ctx, rawConfig = {}) {
     }
     const model = state.model
     if (typeof model !== 'string' || !allowed.includes(model)) {
-      throw new Error(state.multiModel === true
-        ? `当前 OpenCode 模型 "${model ?? '（未选择）'}" 不在本会话允许的模型集合中；请先改选一个允许的模型。`
-        : `当前 OpenCode 模型 "${model ?? '（未选择）'}" 不可用；请先在菜单中选择一个可用模型。`)
+      throw new Error(`当前 OpenCode 模型 "${model ?? '（未选择）'}" 不在本会话允许的模型集合中；请先在显示设置中勾选它或改选一个允许的模型。`)
     }
     assertModelAvailable(model)
     return model
@@ -738,9 +729,7 @@ export async function apply(ctx, rawConfig = {}) {
       throw new Error('当前会话没有可用的 OpenCode 模型；任务未启动。请先选择一个可用模型。')
     }
     if (typeof model !== 'string' || !allowed.includes(model)) {
-      throw new Error(state.multiModel === true
-        ? `OpenCode 模型 "${model ?? '（未指定）'}" 已不在当前会话允许的模型集合中；任务未启动。`
-        : `当前会话锁定使用 OpenCode 模型 "${state.model}"，排队任务请求的模型 "${model ?? '（未指定）'}" 已不被允许；任务未启动。`)
+      throw new Error(`OpenCode 模型 "${model ?? '（未指定）'}" 已不在当前会话允许的模型集合中；任务未启动。`)
     }
     assertModelAvailable(model)
     return model
@@ -976,7 +965,6 @@ export async function apply(ctx, rawConfig = {}) {
       v: 2,
       e: state.enabled ? 1 : 0,
       f: state.forceDelegate ? 1 : 0,
-      r: state.multiModel ? 1 : 0,
       m: state.model ?? null,
       mv: state.visible,
       c: models.map(model => model.available === null
@@ -1018,8 +1006,8 @@ export async function apply(ctx, rawConfig = {}) {
     return {
       definitionId: encodeState(state),
       name: COMMAND_NAME,
-      description: `${state.enabled ? 'OpenCode 已开启' : 'OpenCode 已关闭'}${state.forceDelegate ? ' · 强制委派' : ''}${state.multiModel ? ' · 多模型路由' : ' · 仅使用当前模型'} · CLI 模型：${labelOf(state.model)}${unavailable ? '（本机不可用）' : ''}`,
-      input: { hint: '[on|off|status|force [on|off|toggle|status]|route [on|off|toggle|status]|model <id>|show <id>|hide <id>|visible <all|default|ids…>|refresh|doctor]' },
+      description: `${state.enabled ? 'OpenCode 已开启' : 'OpenCode 已关闭'}${state.forceDelegate ? ' · 强制委派' : ''} · CLI 模型：${labelOf(state.model)}${unavailable ? '（本机不可用）' : ''}`,
+      input: { hint: '[on|off|status|force [on|off|toggle|status]|model <id>|show <id>|hide <id>|visible <all|default|ids…>|refresh|doctor]' },
       recordInput: false,
       handler: commandHandler,
     }
@@ -1097,7 +1085,7 @@ export async function apply(ctx, rawConfig = {}) {
   }
 
   function toolOverrideKeyFor(state) {
-    return JSON.stringify([effectiveAllowedModels(state), state.multiModel === true, state.forceDelegate === true])
+    return JSON.stringify([effectiveAllowedModels(state), state.forceDelegate === true])
   }
 
   async function disposeToolOverride(entry) {
@@ -1121,7 +1109,6 @@ export async function apply(ctx, rawConfig = {}) {
     assertActive(agent)
     entry.toolOverrideDispose = toDisposer(scopedTools.register(buildOpenCodeRunTool({
       allowed: effectiveAllowedModels(state),
-      locked: state.multiModel !== true,
       forced: state.forceDelegate === true,
     })))
     entry.toolOverrideKey = key
@@ -1151,14 +1138,12 @@ export async function apply(ctx, rawConfig = {}) {
     const normalized = Object.freeze({
       enabled,
       forceDelegate: enabled && next.forceDelegate === true,
-      multiModel: enabled && next.multiModel === true,
       model,
       visible: Object.freeze(orderedVisible(next.visible ?? prev.visible, model)),
     })
     if (
       prev.enabled === normalized.enabled
       && prev.forceDelegate === normalized.forceDelegate
-      && prev.multiModel === normalized.multiModel
       && prev.model === normalized.model
       && sameIds(prev.visible, normalized.visible)
     ) {
@@ -1168,7 +1153,6 @@ export async function apply(ctx, rawConfig = {}) {
 
     const isDefault = normalized.enabled
       && !normalized.forceDelegate
-      && !normalized.multiModel
       && normalized.model === defaultModel
       && sameIds(normalized.visible, defaultVisible)
     const needsToolOverride = normalized.enabled && !isDefault
@@ -1240,7 +1224,6 @@ export async function apply(ctx, rawConfig = {}) {
         try {
           const prevIsDefault = prev.enabled
             && !prev.forceDelegate
-            && !prev.multiModel
             && prev.model === defaultModel
             && sameIds(prev.visible, defaultVisible)
           if (prev.enabled && !prevIsDefault) await installToolOverride(entry, agent, prev)
@@ -1265,7 +1248,6 @@ export async function apply(ctx, rawConfig = {}) {
         try {
           const prevIsDefault = prev.enabled
             && !prev.forceDelegate
-            && !prev.multiModel
             && prev.model === defaultModel
             && sameIds(prev.visible, defaultVisible)
           if (prevIsDefault) {
@@ -1449,7 +1431,7 @@ export async function apply(ctx, rawConfig = {}) {
       lines.push(`- CLI：${command} ✗ ${error instanceof Error ? error.message : String(error)}`)
     }
     const state = getState(agent)
-    lines.push(`- 当前会话：${state.enabled ? '开启' : '关闭'}；强制委派：${state.forceDelegate ? '已开启（用户提出 2 个及以上可同步步骤时必须立即开始委派）' : '未开启'}；调用模型：${modelText(state.model)}；模型范围：${modelScopeText(state)}`)
+    lines.push(`- 当前会话：${state.enabled ? '开启' : '关闭'}；强制委派：${state.forceDelegate ? '已开启（用户提出 2 个及以上可同步步骤时必须立即开始委派）' : '未开启'}；调用模型：${modelText(state.model)}；允许模型：${modelScopeText(state)}`)
     if (discovery.state === 'ok') {
       const unavailable = models.filter(model => model.available === false)
       lines.push(`- 模型发现：本机 OpenCode 提供 ${discovery.count} 个模型；模型目录 ${models.length} 项，当前菜单显示 ${state.visible.length} 项`)
@@ -1469,7 +1451,7 @@ export async function apply(ctx, rawConfig = {}) {
     lines.push(latestTokenEntry
       ? `- Token 遥测：最近缓存 ${recentJobTokenUsage.size}/${MAX_RECENT_JOB_TOKEN_ENTRIES} 个任务；最近 ${latestTokenEntry[0]} · 总 Token ${latestTokenEntry[1].total}（${latestTokenEntry[1].steps} 步）`
       : `- Token 遥测：最近缓存 0/${MAX_RECENT_JOB_TOKEN_ENTRIES} 个任务；尚无已记录任务`)
-    lines.push('- 状态持久性：开关、模型、显示集合、多模型路由、强制委派、lane→session 映射、上下文计数与待交接摘要仅存于 live Host 内存；Host 重启、插件重载或 Agent 销毁后回到配置初值（锁定当前模型、多模型路由关闭），同一 lane 后续调用会新建 archived 会话，旧 archived 会话留在 OpenCode 中，插件不再引用也不会自动删除。')
+    lines.push('- 状态持久性：开关、模型、显示集合、强制委派、lane→session 映射、上下文计数与待交接摘要仅存于 live Host 内存；Host 重启、插件重载或 Agent 销毁后回到配置初值（显示集合仅含默认模型），同一 lane 后续调用会新建 archived 会话，旧 archived 会话留在 OpenCode 中，插件不再引用也不会自动删除。')
     lines.push('- 手工清理：确认不再需要的 OpenCode 会话可用 opencode session delete <sessionID> 删除（会同时删除子会话）；OpenCode 2.6.7 的 opencode session list 帮助未说明能列出 archived 会话，插件也不提供孤儿会话发现或批量清理入口。')
     lines.push('- 认证、模型权限与计费由本机 OpenCode 配置管理；本插件不保存凭据。')
     return lines.join('\n')
@@ -1509,34 +1491,6 @@ export async function apply(ctx, rawConfig = {}) {
           return { ...current, forceDelegate: desired }
         })
         return { kind: 'success', text: stateText(agent) }
-      }
-      if (verb === 'route' || verb === 'routing' || verb === 'multi') {
-        const action = (rest[0] ?? 'toggle').toLowerCase()
-        if (rest.length > 1 || !['on', 'off', 'toggle', 'status'].includes(action)) {
-          return { kind: 'error', text: '用法：/opencode route [on|off|toggle|status]' }
-        }
-        const current = getState(agent)
-        if (action === 'status') {
-          return { kind: 'success', text: `多模型路由：${current.multiModel ? '已开启' : '未开启'}；${modelScopeText(current)}` }
-        }
-        const desired = action === 'toggle' ? !current.multiModel : action === 'on'
-        if (desired) {
-          if (!current.enabled) {
-            return { kind: 'error', text: '多模型路由只能在 OpenCode 已开启时设置；请先运行 /opencode on。' }
-          }
-          const allowed = orderedVisible(current.visible, current.model)
-          if (allowed.length === 0) {
-            return { kind: 'error', text: '当前没有可用的 OpenCode 模型，无法开启多模型路由；请先在显示设置中勾选可用模型。' }
-          }
-          const unavailable = allowed.filter(id => optionOf(id)?.available === false)
-          if (unavailable.length > 0) {
-            return { kind: 'error', text: `以下模型当前不可用，无法开启多模型路由：${unavailable.join('、')}。请先在显示设置中取消勾选或刷新模型发现。` }
-          }
-          await setState(agent, current => ({ ...current, multiModel: true }))
-          return { kind: 'success', text: `已开启多模型路由，允许的模型：${allowed.join('、')}。${stateText(agent)}` }
-        }
-        await setState(agent, current => ({ ...current, multiModel: false }))
-        return { kind: 'success', text: `已关闭多模型路由，仅使用当前模型。${stateText(agent)}` }
       }
       if (verb === 'status') return { kind: 'success', text: stateText(agent) }
       if (verb === 'doctor' || verb === 'check') return { kind: 'success', text: await doctorText(agent, signal) }
@@ -1591,7 +1545,7 @@ export async function apply(ctx, rawConfig = {}) {
         } else {
           await setState(agent, current => {
             if (current.model === option.id) {
-              throw new Error(`OpenCode 模型 "${requested}" 是当前调用模型，不能从${current.multiModel ? '多模型路由的允许集合' : '显示菜单'}隐藏；请先切换到其它模型。`)
+              throw new Error(`OpenCode 模型 "${requested}" 是当前调用模型，不能从显示菜单隐藏；请先切换到其它模型。`)
             }
             return { ...current, visible: current.visible.filter(id => id !== option.id) }
           })
@@ -1620,15 +1574,10 @@ export async function apply(ctx, rawConfig = {}) {
           if (unavailable) return { kind: 'error', text: `OpenCode 模型 "${unavailable}" 当前不可用，不能加入菜单。` }
           requested = args
         }
-        const current = getState(agent)
-        const explicit = !(args.length === 1 && ['all', 'default', 'reset'].includes(args[0]))
-        if (current.multiModel === true && explicit && !requested.includes(current.model)) {
-          return { kind: 'error', text: `当前调用模型 "${current.model}" 必须保留在多模型路由的允许集合中；请先切换到其它模型，再隐藏当前模型。` }
-        }
         await setState(agent, current => ({ ...current, visible: orderedVisible(requested, current.model) }))
         return { kind: 'success', text: stateText(agent) }
       }
-      return { kind: 'error', text: '用法：/opencode [on|off|status|toggle|force <on|off|toggle|status>|route <on|off|toggle|status>|model <id>|show <id>|hide <id>|visible <all|default|ids…>|refresh|doctor]' }
+      return { kind: 'error', text: '用法：/opencode [on|off|status|toggle|force <on|off|toggle|status>|model <id>|show <id>|hide <id>|visible <all|default|ids…>|refresh|doctor]' }
     } catch (error) {
       return { kind: 'error', text: error instanceof Error ? error.message : String(error) }
     }
@@ -1670,18 +1619,9 @@ export async function apply(ctx, rawConfig = {}) {
     ].join('\n')
   }
 
-  function lockedModelGuidance(allowed) {
-    const listed = visibleModelList(allowed) || '（无）'
-    return [
-      `MODEL LOCK — This session is locked to the user-selected OpenCode CLI model: ${listed}.`,
-      'Omit the model argument or pass that exact model; do not choose or route tasks to any other model. The Host rejects any other model before creating a job or starting the CLI.',
-      'The model argument changes only the OpenCode CLI model for that delegation; it never changes the DSH main model.',
-    ].join('\n')
-  }
-
   function noModelGuidance() {
     return [
-      'MODEL LOCK — No valid OpenCode CLI model is available for this session.',
+      'NO MODEL — No valid OpenCode CLI model is available for this session.',
       'opencode_run fails until the user selects an available model or fixes the model configuration; do not silently use another model.',
     ].join('\n')
   }
@@ -1713,15 +1653,11 @@ export async function apply(ctx, rawConfig = {}) {
     }
   }
 
-  function buildOpenCodeRunTool({ allowed = effectiveAllowedModels(defaultState), locked = true, forced = false } = {}) {
+  function buildOpenCodeRunTool({ allowed = effectiveAllowedModels(defaultState), forced = false } = {}) {
     const allowedIds = Array.isArray(allowed) ? [...allowed] : []
-    const routingDescription = allowedIds.length === 0
-      ? NO_MODEL_DESCRIPTION
-      : locked ? LOCKED_MODEL_DESCRIPTION : MODEL_ROUTING_DESCRIPTION
+    const routingDescription = allowedIds.length === 0 ? NO_MODEL_DESCRIPTION : MODEL_ROUTING_DESCRIPTION
     const description = `${forced ? FORCE_OPENCODE_RUN_DESCRIPTION : OPENCODE_RUN_DESCRIPTION} ${routingDescription}`
-    const routingGuidance = allowedIds.length === 0
-      ? noModelGuidance()
-      : locked ? lockedModelGuidance(allowedIds) : modelRoutingGuidance(allowedIds)
+    const routingGuidance = allowedIds.length === 0 ? noModelGuidance() : modelRoutingGuidance(allowedIds)
     const guidanceText = `${forced ? FORCE_OFFLOAD_GUIDANCE : OFFLOAD_GUIDANCE}\n${routingGuidance}\n${DELEGATION_RECOVERY_GUIDANCE}`
     const guidance = forced
       ? {
@@ -1803,7 +1739,7 @@ export async function apply(ctx, rawConfig = {}) {
     }
   }
 
-  const baseOpenCodeRunTool = buildOpenCodeRunTool({ allowed: effectiveAllowedModels(defaultState), locked: true, forced: false })
+  const baseOpenCodeRunTool = buildOpenCodeRunTool({ allowed: effectiveAllowedModels(defaultState), forced: false })
   const toolDispose = toDisposer(ctx.tools.register(baseOpenCodeRunTool))
 
   // 4. 外部子代理 provider 读取同一份各父 Agent 的模型选择。
