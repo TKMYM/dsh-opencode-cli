@@ -10,6 +10,7 @@
 - **统一 Host 校验与队列复核**：抽出 `effectiveAllowedModels`、`resolveModelForRun`、`resolveProviderModel`、`assertQueuedModelAllowed`，供全局/会话作用域 `opencode_run`、`execute` 与 `delegate_to_opencode` provider 共用；`delegate_to_opencode` 保持无 `model` 参数并使用当前模型。锁定模式下切换模型或切换多模型路由会重建 scoped 工具 schema；排队任务在真正启动前复核实时允许集合，不匹配则失败且不启动 CLI，已启动任务不自动终止。
 - **界面**：选择器旁显示“仅使用 1214”或“多模型路由 · N 个模型”；多模型模式中隐藏当前模型或显式允许集合排除当前模型会提示先改选；锁定模式显示设置说明明确只影响菜单；多模型开关打开前显示允许集合确认框。
 - **验证**：`npm test` 五套件通过；新增 Host/Client 回归覆盖默认锁定、显式路由确认、旧 schema 后端拒绝、排队期间切换模型/关闭路由、不可用模型与 provider 拒绝、旧描述符兼容；隔离 Host 替身（4 模型、菜单 4 项、活动 1214）确认请求 Fast/Kimi/GLM 时 spawn=0、job=0，省略模型与 `delegate_to_opencode` 均启动 `--model opencode-go/deepseek-v4.1-flash`；开启路由后 GLM 可启动，关闭后旧多模型 schema 再次被拒绝且 spawn=0。版本递增为 `1.1.0-beta.26.12.31-3`。
+- **市场同步**：`docs/market/index.json` 固定到 `1.1.0-beta.26.12.31-3` / `fffeffac2fea5a02208d3e1635a8070332bda774`；Issue #1353 原回复已更新为新版本、新提交与本次模型锁定修复说明。
 
 ## 1.1.0-beta.26.12.31-2 — 2026-12-31
 
