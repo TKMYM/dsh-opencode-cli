@@ -8,6 +8,7 @@
 - **修复**：新增独立 `allowed` 状态（描述符 `av`），默认 `[默认模型]`；总菜单 `show` 只把模型加入 `visible` 显示集合，不自动允许委派；初级菜单以复选框多选 `allow` / `disallow` 模型，点击后菜单保持打开，可连续多选。只勾一个时只能委派该模型；勾多个时主模型按任务与模型能力在已勾选模型中分配。总菜单 `hide` 会同时从允许集合移除；`visible` 批量设置后允许集合收窄为仍显示的模型。`opencode_run` 的 `model` enum 等于 `allowed`，`delegate_to_opencode` 与排队任务复核同样基于 `allowed`。`/opencode allow <id>` / `disallow <id>` 走既有命令通道。
 - **界面**：初级菜单标题改为“允许主模型委派的模型（可多选）”，每个模型为复选框并显示勾选状态；选择器旁显示“仅允许 X”或“允许 N 个模型”；显示设置帮助明确“总菜单勾选只决定初级菜单显示，需在初级菜单二次勾选才允许委派”；显示设置行标出“已允许委派”。
 - **验证**：`npm test` 五套件通过；Host/Client 回归覆盖 show 不自动 allow、allow/disallow 二次勾选、初级菜单多选保持打开、隐藏同时移除允许、默认只勾 1214、旧 schema 后端拒绝、排队任务收窄后不启动；隔离 Host 替身确认默认只勾 1214 时请求 Fast/Kimi/GLM 为 spawn=0/job=0，show+allow Kimi 后 enum 变两项且可启动 Kimi，disallow/hide 后旧 schema 被拒且 spawn=0。版本递增为 `1.1.0-beta.26.12.31-5`。
+- **市场同步**：`docs/market/index.json` 固定到 `1.1.0-beta.26.12.31-5` / `1a04ca0ca7c73a5af59ece55c2e47e7ee6b71a97`；Issue #1353 原回复更新为总菜单显示与初级菜单多选允许集合的说明。
 
 ## 1.1.0-beta.26.12.31-4 — 2026-12-31
 

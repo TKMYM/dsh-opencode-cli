@@ -22,7 +22,7 @@
 - 收录规则：[CONTRIBUTING.md](https://github.com/polang233/dsh-plugin-index/blob/main/.github/CONTRIBUTING.md)
 - 它要求：公开源码仓库与明确许可证；`package.json` 声明 `dsh.bundle.patch` 且发布包内含补丁文件；公开发布的 npm 版本 **或** 一个固定到完整 40 位提交 SHA 的 GitHub 来源。你的插件适合走后者。`@local/...` 这个包名在该索引里已有先例（例如 `@local/skill-compiler`），不需要先发 npm。
 
-**当前状态**：当前版本为 `1.1.0-beta.26.12.31-4`。dshopen.org 已于 2026-12-28 按 `1.1.0-beta.1`（`dd8b3124263a5fbef30f2e5d6a3b751a248c45be`）收录，维护者尚未同步新版本；仓库自建索引 `docs/market/index.json` 在每次发布后由 `npm run market:pin` 固定到最新发布提交并推送。版本号从 2026-12-30 起使用 `1.1.0-beta.<YY>.<MM>.<DD>-<N>`：`N` 为当天第几轮修改，同日递增、跨自然日从 1 重新计数（同一个会话窗口跨日也一样）。已于 2026-12-31 更新原收录 Issue #1353 的[回复](https://github.com/polang233/dsh-plugin-index/issues/1353#issuecomment-8224381315)，附上 `1.1.0-beta.26.12.31-4`、交付提交 `ad9d2976c761ca637dc624be47faa7ed80726a26`、DSH `0.4.0-rc.2` 实测说明、显示设置即允许集合（默认仅勾选 1214）的修复，以及一张完整状态“Token 用量构成环形图”成品卡片，等待维护者更新固定提交；dshopen.org 索引中的固定提交由维护者复核后独立更新。
+**当前状态**：当前版本为 `1.1.0-beta.26.12.31-5`。dshopen.org 已于 2026-12-28 按 `1.1.0-beta.1`（`dd8b3124263a5fbef30f2e5d6a3b751a248c45be`）收录，维护者尚未同步新版本；仓库自建索引 `docs/market/index.json` 在每次发布后由 `npm run market:pin` 固定到最新发布提交并推送。版本号从 2026-12-30 起使用 `1.1.0-beta.<YY>.<MM>.<DD>-<N>`：`N` 为当天第几轮修改，同日递增、跨自然日从 1 重新计数（同一个会话窗口跨日也一样）。已于 2026-12-31 更新原收录 Issue #1353 的[回复](https://github.com/polang233/dsh-plugin-index/issues/1353#issuecomment-8224381315)，附上 `1.1.0-beta.26.12.31-5`、交付提交 `1a04ca0ca7c73a5af59ece55c2e47e7ee6b71a97`、DSH `0.4.0-rc.2` 实测说明、总菜单显示与初级菜单多选允许集合修复，以及一张完整状态“Token 用量构成环形图”成品卡片，等待维护者更新固定提交；dshopen.org 索引中的固定提交由维护者复核后独立更新。
 
 **Issue 填写内容（直接粘贴）**
 
@@ -42,7 +42,7 @@ https://github.com/TKMYM/dsh-opencode-cli
 - 补充信息：
 
 ```text
-- 版本：1.1.0-beta.26.12.31-4；请求按 Git 来源收录，固定提交：ad9d2976c761ca637dc624be47faa7ed80726a26
+- 版本：1.1.0-beta.26.12.31-5；请求按 Git 来源收录，固定提交：1a04ca0ca7c73a5af59ece55c2e47e7ee6b71a97
 - 兼容性：engines.dsh 为 "^0.3.0-rc.5 || ^0.4.0-rc.2"。已实机验证：Windows 上的 DSH Desktop 0.3.0-rc.5 与 0.4.0-rc.2，OpenCode CLI 2.6.7。Linux/macOS 与其他 DSH 版本尚未实机验证。
 - 仓库根目录即插件包：package.json 已声明 dsh.bundle.patch = ./cordis.patch.yml，补丁、入口与产物都在仓库内，无需构建步骤。许可证 MIT，完整 LICENSE 在仓库内。
 - 与已有 OpenCode 相关插件的区别：本插件不替代 DSH 的模型供应商，不把 OpenCode 模型直接透传给主模型；它把 DSH 主模型的任务按条件外派给本机 OpenCode CLI worker，并提供会话级开关、模型菜单、持久 lane 与上下文自动交接。它不是自动省钱器：总 token 通常会增加，主要节省主模型 token 与上下文占用；费用与额度由用户自己的 OpenCode 配置决定。
