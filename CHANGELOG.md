@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.1.0-beta.26.12.31-3 — 2026-12-31
+
+### 默认锁定当前模型，多模型路由改为显式开启
+
+- **根因修复**：旧实现中界面模型单选只写 `state.model`，而 `state.visible` 默认包含配置的四个模型；`opencode_run` 在 `visible` 有 2 项及以上时把 `model` 设为必填并把 `visible` 作为 enum，后端只校验请求模型在 `visible` 内，导致用户只选 1214 时主模型仍可委派 Kimi/GLM。
+- **锁定模式**：默认 `multiModel=false`，有效允许集合只有 `[state.model]`；切换当前模型即切换唯一允许模型，schema 的 `model` 可选且 enum 仅当前项，省略或显式传当前项都使用它；其他模型在创建 job、查找 worker、启动 CLI 前拒绝。锁定模式下“显示设置”只影响菜单显示，不扩大允许集合。
+- **多模型路由显式开启**：新增 `/opencode route [on|off|toggle|status]` 与子菜单“允许主模型在指定模型中选择”开关（默认关闭）；开启前列出实际允许集合并等待用户确认，开启后仅允许确认集合内模型，有效集合达两项时 `model` 必填；关闭后立即回到仅使用当前模型。关闭主开关会清除多模型路由；旧状态缺少 `r` 字段时按锁定处理。
+- **统一 Host 校验与队列复核**：抽出 `effectiveAllowedModels`、`resolveModelForRun`、`resolveProviderModel`、`assertQueuedModelAllowed`，供全局/会话作用域 `opencode_run`、`execute` 与 `delegate_to_opencode` provider 共用；`delegate_to_opencode` 保持无 `model` 参数并使用当前模型。锁定模式下切换模型或切换多模型路由会重建 scoped 工具 schema；排队任务在真正启动前复核实时允许集合，不匹配则失败且不启动 CLI，已启动任务不自动终止。
+- **界面**：选择器旁显示“仅使用 1214”或“多模型路由 · N 个模型”；多模型模式中隐藏当前模型或显式允许集合排除当前模型会提示先改选；锁定模式显示设置说明明确只影响菜单；多模型开关打开前显示允许集合确认框。
+- **验证**：`npm test` 五套件通过；新增 Host/Client 回归覆盖默认锁定、显式路由确认、旧 schema 后端拒绝、排队期间切换模型/关闭路由、不可用模型与 provider 拒绝、旧描述符兼容；隔离 Host 替身（4 模型、菜单 4 项、活动 1214）确认请求 Fast/Kimi/GLM 时 spawn=0、job=0，省略模型与 `delegate_to_opencode` 均启动 `--model opencode-go/deepseek-v4.1-flash`；开启路由后 GLM 可启动，关闭后旧多模型 schema 再次被拒绝且 spawn=0。版本递增为 `1.1.0-beta.26.12.31-3`。
+
 ## 1.1.0-beta.26.12.31-2 — 2026-12-31
 
 ### 修复空闲时切换强制委派导致菜单关闭

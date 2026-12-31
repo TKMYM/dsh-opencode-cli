@@ -458,17 +458,12 @@ for (const phrase of [
   'Otherwise fall back directly: handle the task yourself in the main model or use another suitable approach',
   'Retries are optional, not mandatory, and you do not need to prove worker incapacity before falling back',
   'Same-lane calls are serialized; different lanes run concurrently',
-  'MODEL ROUTING',
+  'MODEL LOCK',
   `DeepSeek V4.1 Flash 1214 (${DSF})`,
-  `Kimi K3.1 Pro (${KIMI})`,
-  'model argument is required on every opencode_run call',
-  'Match each task to a suitable model based on task difficulty, required capability, and cost/latency',
-  'Do not route the simplest, mechanical, or trivial work to the strongest, smartest, most capable, or most expensive model',
-  'only one visible model can handle it',
-  'separate opencode_run call per task/workstream',
-  'own CLI subprocess',
+  'Omit the model argument or pass that exact model',
+  'do not choose or route tasks to any other model',
+  'rejects any other model before creating a job or starting the CLI',
   'never changes the DSH main model',
-  'Complex implementation or research should go to a capable model',
   'QUALITY & RECOVERY',
   'acknowledgment-only reply',
   'review that makes no required edits is INCOMPLETE',
@@ -486,10 +481,12 @@ assert.doesNotMatch(mainTool.guidance.text, /default and primary executor|only a
 assert.doesNotMatch(mainTool.description, /default and primary executor|last-resort|routing error|no OpenCode worker can perform it|unsuitable for delegation|fan out recovery/i, 'tool description no longer states the old routing policy')
 assert.match(mainTool.guidance.retirement, /no longer applies/)
 assert.equal(mainTool.isConcurrencySafe({ prompt: 'independent task', lane: 'research' }), true, 'DSH may schedule independent calls in parallel')
-assert.deepEqual(mainTool.parameters.required, ['lane', 'prompt', 'model'], 'model is required when 2+ models are visible')
-assert.deepEqual(mainTool.parameters.properties.model.enum, [DSF, KIMI], 'global tool enum uses default visible models')
+assert.deepEqual(mainTool.parameters.required, ['lane', 'prompt'], 'locked mode keeps model optional')
+assert.deepEqual(mainTool.parameters.properties.model.enum, [DSF], 'global tool enum is locked to the default model')
 assert.match(mainTool.parameters.properties.model.description, /DeepSeek V4\.1 Flash 1214 \(opencode-go\/deepseek-v4\.1-flash\)/)
 assert.match(mainTool.parameters.properties.model.description, /not the DSH main model/)
+assert.match(mainTool.description, /MODEL LOCK/)
+assert.doesNotMatch(mainTool.guidance.text, /MODEL ROUTING|Choose the OpenCode CLI model deliberately|model argument is required on every opencode_run call/)
 assert.match(mainTool.parameters.properties.lane.description, /Same-lane calls reuse the same OpenCode session/)
 assert.match(mainTool.parameters.properties.lane.description, /use distinct lanes only for genuinely independent workstreams; a single lane is fine/)
 assert.match(mainTool.parameters.properties.prompt.description, /keeps its own lane history/)
@@ -523,7 +520,7 @@ for (const [name, schema] of Object.entries(mainTool.output.schema.properties)) 
   assert.deepEqual(unsupported, [], `DSH output schema annotation subset for ${name}`)
 }
 assert.equal(host.tools.get('opencode_run').parameters.properties.model.type, 'string', 'model is a constrained tool argument')
-assert.equal(host.tools.get('opencode_run').parameters.properties.model.enum.includes(KIMI), true)
+assert.deepEqual(host.tools.get('opencode_run').parameters.properties.model.enum, [DSF], 'default locked enum contains only the active model')
 assert.ok(host.tools.get('opencode_run').parameters.properties.timeoutMs.minimum === 0)
 assert.equal(host.tools.get('opencode_run').parameters.properties.timeoutMs.maximum, undefined, 'no 600-second schema ceiling')
 assert.equal(host.providers.size, 1)
@@ -535,7 +532,7 @@ const A = host.agent('A')
 const B = host.agent('B')
 let state = decode(host.effective(A))
 assert.deepEqual(state, {
-  v: 2, e: 1, f: 0, m: DSF, mv: [DSF, KIMI],
+  v: 2, e: 1, f: 0, r: 0, m: DSF, mv: [DSF, KIMI],
   c: [[DSF, 'DeepSeek V4.1 Flash 1214'], [KIMI, 'Kimi K3.1 Pro']],
   ds: 'skipped', dn: 0, di: 0, de: null,
 })
@@ -697,10 +694,10 @@ assert.equal(host.resolvedTool(B, 'opencode_run'), baseModelTool, '其他 Agent 
 assert.equal(B.scopedTools.size, 0)
 assert.equal(decode(host.effective(B)).f, 0)
 assert.equal(forceTool.name, 'opencode_run')
-assert.deepEqual(forceTool.parameters.required, ['lane', 'prompt', 'model'])
-assert.deepEqual(forceTool.parameters.properties.model.enum, [DSF, KIMI])
-assert.match(forceTool.guidance.text, /MODEL ROUTING/)
-assert.match(forceTool.guidance.text, /only one visible model can handle it/)
+assert.deepEqual(forceTool.parameters.required, ['lane', 'prompt'])
+assert.deepEqual(forceTool.parameters.properties.model.enum, [DSF])
+assert.match(forceTool.guidance.text, /MODEL LOCK/)
+assert.doesNotMatch(forceTool.guidance.text, /MODEL ROUTING|Choose the OpenCode CLI model deliberately/)
 assert.equal(forceTool.isConcurrencySafe({}), true)
 assert.equal(forceTool.guidance.order, 'TOOL_SUBAGENT')
 assert.equal(forceTool.guidance.section, 'tool:opencode_run:force')
@@ -738,10 +735,9 @@ for (const phrase of [
   'explicit user instruction not to delegate',
   'Verify key claims, edits, and tests before reporting',
   'retry the same lane or adjust scope when that is likely to help',
-  'MODEL ROUTING',
-  'Do not route the simplest, mechanical, or trivial work to the strongest',
-  'separate opencode_run call per task/workstream',
-  'own CLI subprocess',
+  'MODEL LOCK',
+  'Omit the model argument or pass that exact model',
+  'do not choose or route tasks to any other model',
   'never changes the DSH main model',
   'QUALITY & RECOVERY',
   'retry once in a fresh lowercase lane with a shorter declarative brief',
@@ -749,18 +745,23 @@ for (const phrase of [
   'narrow or split the scope or raise timeoutMs',
 ]) assert.ok(forceTool.guidance.text.includes(phrase), '强制委派 guidance 包含：' + phrase)
 
-// 选择其它模型不会丢失强制委派与作用域覆盖。
+// 锁定模式下切换当前模型会重建作用域工具（enum 跟随唯一允许模型），强制委派保留。
 result = await host.command(A, ' model ' + KIMI)
 assert.equal(result.kind, 'success')
 assert.match(result.text, /强制委派已开启/)
 assert.match(host.effective(A).description, /强制委派/)
 assert.equal(decode(host.effective(A)).f, 1)
 assert.equal(A.scopedTools.size, 1)
-assert.equal(host.resolvedTool(A, 'opencode_run'), forceTool, '模型变化不会重复注册或移除强制委派工具')
+const forceKimiTool = host.resolvedTool(A, 'opencode_run')
+assert.notEqual(forceKimiTool, forceTool, '锁定模式切换模型必须重建 schema')
+assert.deepEqual(forceKimiTool.parameters.properties.model.enum, [KIMI])
+assert.deepEqual(forceKimiTool.parameters.required, ['lane', 'prompt'])
 result = await host.command(A, ' model ' + DSF)
 assert.equal(result.kind, 'success')
 assert.equal(decode(host.effective(A)).f, 1)
 assert.equal(A.scopedTools.size, 1)
+const forceDsfTool = host.resolvedTool(A, 'opencode_run')
+assert.deepEqual(forceDsfTool.parameters.properties.model.enum, [DSF])
 
 // 不传参数时切换强制委派；关闭后回到普通工具与默认描述符。
 result = await host.command(A, ' force status')
@@ -1819,7 +1820,7 @@ assert.equal(providerTimeoutHost.runs[0].spec.signal.aborted, true)
 await cleanupProviderTimeout()
 providerTimeoutHost.restore()
 
-// --- 多模型路由、必填/可选 model 与作用域工具覆盖 -------------------------
+// --- 默认锁定当前模型、多模型路由显式开关、作用域工具覆盖与排队复核 -------
 const routingHost = createHost()
 const cleanupRouting = await apply(routingHost.ctx, {
   ...config,
@@ -1834,162 +1835,241 @@ const ROUTING_A = routingHost.agent('ROUTING-A')
 const ROUTING_B = routingHost.agent('ROUTING-B')
 const ROUTING_D = routingHost.agent('ROUTING-D')
 const routingBaseTool = routingHost.tools.get('opencode_run')
-assert.deepEqual(routingBaseTool.parameters.required, ['lane', 'prompt', 'model'])
-assert.deepEqual(routingBaseTool.parameters.properties.model.enum, [DSF, KIMI, GLM])
+assert.deepEqual(routingBaseTool.parameters.required, ['lane', 'prompt'])
+assert.deepEqual(routingBaseTool.parameters.properties.model.enum, [DSF])
+assert.match(routingBaseTool.description, /MODEL LOCK/)
+assert.doesNotMatch(routingBaseTool.guidance.text, /MODEL ROUTING|Choose the OpenCode CLI model deliberately/)
 assert.equal(routingHost.resolvedTool(ROUTING_B, 'opencode_run'), routingBaseTool)
 assert.equal(ROUTING_B.scopedTools.size, 0)
 
-// 2+ 可见模型但缺少 model：在登记任务和启动 CLI 之前拒绝。
-const routingSpawnsBefore = routingHost.spawns.length
-const routingJobsBefore = routingHost.jobRecords.size
-await assert.rejects(
-  routingHost.tools.get('opencode_run').execute(
-    { lane: 'missing-model', prompt: 'must choose a model' },
-    { agent: ROUTING_A, signal: new AbortController().signal },
-  ),
-  error => /model is required when two or more models are visible/.test(error.message),
+// 菜单默认四项但锁定模式只允许当前 1214：其他已知模型与未知模型都在启动前拒绝，零 job 零 spawn。
+const lockedSpawnsBefore = routingHost.spawns.length
+const lockedJobsBefore = routingHost.jobRecords.size
+for (const model of [KIMI, GLM, 'opencode-go/not-real']) {
+  await assert.rejects(
+    routingHost.tools.get('opencode_run').execute(
+      { lane: 'locked-' + model, prompt: 'must reject in locked mode', model },
+      { agent: ROUTING_A, signal: new AbortController().signal },
+    ),
+    error => /锁定使用|未知的 OpenCode 模型/.test(error.message),
+  )
+}
+assert.equal(routingHost.spawns.length, lockedSpawnsBefore, '锁定模式其他模型不启动 CLI')
+assert.equal(routingHost.jobRecords.size, lockedJobsBefore, '锁定模式其他模型不登记 job')
+result = await routingHost.tools.get('opencode_run').execute(
+  { lane: 'locked-default', prompt: 'locked default model' },
+  { agent: ROUTING_A, signal: new AbortController().signal },
 )
-assert.equal(routingHost.spawns.length, routingSpawnsBefore)
-assert.equal(routingHost.jobRecords.size, routingJobsBefore)
+assertRunCall(routingHost.spawns.at(-1).argv, { model: DSF, prompt: 'locked default model' })
+await [...routingHost.jobRecords.values()].at(-1).settled
+result = await routingHost.tools.get('opencode_run').execute(
+  { lane: 'locked-explicit', prompt: 'locked explicit current model', model: DSF },
+  { agent: ROUTING_A, signal: new AbortController().signal },
+)
+assertRunCall(routingHost.spawns.at(-1).argv, { model: DSF, prompt: 'locked explicit current model' })
+await [...routingHost.jobRecords.values()].at(-1).settled
 
-// 隐藏模型后建立通用作用域工具覆盖：enum/required/guidance 绑定当前可见模型。
+// 锁定模式下显示设置只影响菜单，不扩大允许集合。
 result = await routingHost.command(ROUTING_A, ' hide ' + GLM)
 assert.equal(result.kind, 'success')
+assert.deepEqual(decode(routingHost.effective(ROUTING_A)).mv, [DSF, KIMI])
 assert.equal(ROUTING_A.scopedTools.size, 1)
-const hiddenVisibleTool = routingHost.resolvedTool(ROUTING_A, 'opencode_run')
-assert.notEqual(hiddenVisibleTool, routingBaseTool)
-assert.deepEqual(hiddenVisibleTool.parameters.required, ['lane', 'prompt', 'model'])
-assert.deepEqual(hiddenVisibleTool.parameters.properties.model.enum, [DSF, KIMI])
-assert.ok(hiddenVisibleTool.guidance.text.includes(`DeepSeek V4.1 Flash 1214 (${DSF})`))
-assert.ok(hiddenVisibleTool.guidance.text.includes(`Kimi K3.1 Pro (${KIMI})`))
-assert.equal(hiddenVisibleTool.guidance.text.includes('GLM-5.4'), false)
-assert.equal(hiddenVisibleTool.guidance.section, undefined, '非强制作用域覆盖仍使用普通 guidance')
-assert.equal(routingHost.resolvedTool(ROUTING_B, 'opencode_run'), routingBaseTool, '其他 Agent 继续使用全局工具')
-assert.deepEqual(routingHost.tools.get('opencode_run').parameters.properties.model.enum, [DSF, KIMI, GLM], '全局工具保持默认可见集合')
-
-// 隐藏与未知模型都在启动前被拒绝；简单任务可由主模型显式路由到较轻模型，且不改用户当前模型。
-const hiddenSpawnsBefore = routingHost.spawns.length
+const lockedHiddenTool = routingHost.resolvedTool(ROUTING_A, 'opencode_run')
+assert.deepEqual(lockedHiddenTool.parameters.properties.model.enum, [DSF], '隐藏菜单项不改变锁定允许集合')
+assert.deepEqual(lockedHiddenTool.parameters.required, ['lane', 'prompt'])
 await assert.rejects(
   routingHost.tools.get('opencode_run').execute(
-    { lane: 'hidden-model', prompt: 'must reject hidden', model: GLM },
+    { lane: 'locked-hidden', prompt: 'hidden is still not allowed', model: KIMI },
     { agent: ROUTING_A, signal: new AbortController().signal },
   ),
-  error => /未在当前会话菜单中显示|隐藏/.test(error.message),
+  error => /锁定使用/.test(error.message),
 )
-await assert.rejects(
-  routingHost.tools.get('opencode_run').execute(
-    { lane: 'unknown-model', prompt: 'must reject unknown', model: 'opencode-go/not-real' },
-    { agent: ROUTING_A, signal: new AbortController().signal },
-  ),
-  error => /未知的 OpenCode 模型/.test(error.message),
-)
-assert.equal(routingHost.spawns.length, hiddenSpawnsBefore)
-assert.equal(decode(routingHost.effective(ROUTING_A)).m, DSF)
-result = await routingHost.tools.get('opencode_run').execute(
-  { lane: 'simple-rename', prompt: 'simple mechanical rename', model: KIMI },
-  { agent: ROUTING_A, signal: new AbortController().signal },
-)
-assertRunCall(routingHost.spawns.at(-1).argv, { model: KIMI, prompt: 'simple mechanical rename' })
-assert.equal(result.output, 'stub-output')
-assert.equal(decode(routingHost.effective(ROUTING_A)).m, DSF, '单次 model 路由不修改用户当前模型')
-const simpleRoutedJob = [...routingHost.jobRecords.values()].at(-1)
-await simpleRoutedJob.settled
-assert.match(simpleRoutedJob.label, /Kimi K3\.1 Pro/)
-assert.equal(simpleRoutedJob.status, 'completed')
-assert.doesNotMatch(simpleRoutedJob.label, /token/i)
-assert.doesNotMatch(simpleRoutedJob.output, /token/i)
-
-// 多个复杂任务都只能交给同一个强模型时，每个 lane 仍各起独立 CLI 进程/worker。
-const capableSpawnsBefore = routingHost.spawns.length
-const [capableA, capableB] = await Promise.all([
-  routingHost.tools.get('opencode_run').execute(
-    { lane: 'capable-a', prompt: 'complex work A', model: DSF },
-    { agent: ROUTING_A, signal: new AbortController().signal },
-  ),
-  routingHost.tools.get('opencode_run').execute(
-    { lane: 'capable-b', prompt: 'complex work B', model: DSF },
-    { agent: ROUTING_A, signal: new AbortController().signal },
-  ),
-])
-assert.equal(routingHost.spawns.length, capableSpawnsBefore + 2, '两个独立 lane 各自启动一个 CLI')
-const capableSpawns = routingHost.spawns.slice(capableSpawnsBefore)
-assert.deepEqual(capableSpawns.map(spec => spec.argv[spec.argv.indexOf('--model') + 1]), [DSF, DSF])
-assert.deepEqual(capableSpawns.map(spec => spec.argv[spec.argv.indexOf('--title') + 1]), ['DSH worker: capable-a', 'DSH worker: capable-b'])
-assert.equal(capableSpawns[0].argv.includes('--session'), false)
-assert.equal(capableSpawns[1].argv.includes('--session'), false)
-assert.equal(capableA.workerGeneration, 1)
-assert.equal(capableB.workerGeneration, 1)
-assert.notEqual(capableA.lane, capableB.lane)
-
-// 强制委派 + 可见集合变化会重建覆盖；只改当前模型不重建。
-result = await routingHost.command(ROUTING_A, ' force on')
-assert.equal(result.kind, 'success')
-const forcedVisibleTool = routingHost.resolvedTool(ROUTING_A, 'opencode_run')
-assert.equal(ROUTING_A.scopedTools.size, 1)
-assert.notEqual(forcedVisibleTool, hiddenVisibleTool)
-assert.equal(forcedVisibleTool.guidance.section, 'tool:opencode_run:force')
-assert.deepEqual(forcedVisibleTool.parameters.properties.model.enum, [DSF, KIMI])
-assert.equal(forcedVisibleTool.guidance.text.includes('GLM-5.4'), false)
-result = await routingHost.command(ROUTING_A, ' model ' + KIMI)
-assert.equal(result.kind, 'success')
-assert.equal(routingHost.resolvedTool(ROUTING_A, 'opencode_run'), forcedVisibleTool, '仅活动模型变化时保留同一覆盖对象')
-assert.equal(decode(routingHost.effective(ROUTING_A)).m, KIMI)
-
-// 只剩 1 个可见模型时 model 变为可选，省略时回退到当前活动模型；其他隐藏模型仍被拒绝。
-result = await routingHost.command(ROUTING_A, ' hide ' + DSF)
-assert.equal(result.kind, 'success')
-const soloVisibleTool = routingHost.resolvedTool(ROUTING_A, 'opencode_run')
-assert.notEqual(soloVisibleTool, forcedVisibleTool)
-assert.deepEqual(soloVisibleTool.parameters.required, ['lane', 'prompt'])
-assert.deepEqual(soloVisibleTool.parameters.properties.model.enum, [KIMI])
-assert.ok(soloVisibleTool.guidance.text.includes(`Kimi K3.1 Pro (${KIMI})`))
-assert.equal(soloVisibleTool.guidance.text.includes('DeepSeek V4.1 Flash 1214'), false)
-await assert.rejects(
-  routingHost.tools.get('opencode_run').execute(
-    { lane: 'solo-hidden', prompt: 'must reject hidden active alternative', model: DSF },
-    { agent: ROUTING_A, signal: new AbortController().signal },
-  ),
-  error => /未在当前会话菜单中显示|隐藏/.test(error.message),
-)
-result = await routingHost.tools.get('opencode_run').execute(
-  { lane: 'solo-lane', prompt: 'single visible model fallback' },
-  { agent: ROUTING_A, signal: new AbortController().signal },
-)
-assertRunCall(routingHost.spawns.at(-1).argv, { model: KIMI, prompt: 'single visible model fallback' })
-assert.equal(result.lane, 'solo-lane')
-const soloJob = [...routingHost.jobRecords.values()].at(-1)
-await soloJob.settled
-
-// 恢复可见集合再关闭强制委派：非默认活动模型仍保留普通作用域覆盖；全部回默认后移除。
-result = await routingHost.command(ROUTING_A, ' show ' + DSF)
-assert.equal(result.kind, 'success')
-const restoredForcedTool = routingHost.resolvedTool(ROUTING_A, 'opencode_run')
-assert.notEqual(restoredForcedTool, soloVisibleTool)
-assert.deepEqual(restoredForcedTool.parameters.properties.model.enum, [DSF, KIMI])
-assert.deepEqual(restoredForcedTool.parameters.required, ['lane', 'prompt', 'model'])
-result = await routingHost.command(ROUTING_A, ' force off')
-assert.equal(result.kind, 'success')
-const normalNonDefaultTool = routingHost.resolvedTool(ROUTING_A, 'opencode_run')
-assert.notEqual(normalNonDefaultTool, restoredForcedTool)
-assert.equal(normalNonDefaultTool.guidance.section, undefined)
-assert.doesNotMatch(normalNonDefaultTool.guidance.text, /FORCED DELEGATION MODE IS ON/)
-assert.deepEqual(normalNonDefaultTool.parameters.properties.model.enum, [DSF, KIMI])
-result = await routingHost.command(ROUTING_A, ' model ' + DSF)
-assert.equal(result.kind, 'success')
-assert.equal(routingHost.resolvedTool(ROUTING_A, 'opencode_run'), normalNonDefaultTool, '仅活动模型变化时再次保留普通覆盖')
 result = await routingHost.command(ROUTING_A, ' show ' + GLM)
 assert.equal(result.kind, 'success')
 assert.equal(ROUTING_A.scopedTools.size, 0)
 assert.equal(routingHost.resolvedTool(ROUTING_A, 'opencode_run'), routingBaseTool)
 
-// Agent 销毁与插件卸载都会释放通用作用域工具覆盖。
-result = await routingHost.command(ROUTING_D, ' hide ' + GLM)
+// 切换当前模型即切换唯一允许模型；旧 schema 持有者也不能绕过后端实时校验。
+result = await routingHost.command(ROUTING_A, ' model ' + KIMI)
+assert.equal(result.kind, 'success')
+assert.equal(decode(routingHost.effective(ROUTING_A)).m, KIMI)
+assert.equal(decode(routingHost.effective(ROUTING_A)).r, 0)
+const lockedKimiTool = routingHost.resolvedTool(ROUTING_A, 'opencode_run')
+assert.deepEqual(lockedKimiTool.parameters.properties.model.enum, [KIMI])
+assert.deepEqual(lockedKimiTool.parameters.required, ['lane', 'prompt'])
+await assert.rejects(
+  routingHost.tools.get('opencode_run').execute(
+    { lane: 'stale-locked', prompt: 'old schema must not allow DSF', model: DSF },
+    { agent: ROUTING_A, signal: new AbortController().signal },
+  ),
+  error => /锁定使用/.test(error.message),
+)
+result = await routingHost.tools.get('opencode_run').execute(
+  { lane: 'locked-kimi', prompt: 'locked kimi fallback' },
+  { agent: ROUTING_A, signal: new AbortController().signal },
+)
+assertRunCall(routingHost.spawns.at(-1).argv, { model: KIMI, prompt: 'locked kimi fallback' })
+await [...routingHost.jobRecords.values()].at(-1).settled
+
+// 显式开启多模型路由：命令返回实际允许集合，schema 枚举随之扩大并恢复必填 model。
+result = await routingHost.command(ROUTING_A, ' route status')
+assert.equal(result.kind, 'success'); assert.match(result.text, /多模型路由：未开启/)
+result = await routingHost.command(ROUTING_A, ' route on')
+assert.equal(result.kind, 'success')
+assert.match(result.text, /已开启多模型路由/)
+assert.match(result.text, /opencode-go\/deepseek-v4\.1-flash/)
+assert.match(result.text, /opencode-go\/kimi-k3\.1-pro/)
+assert.match(result.text, /opencode-go\/glm-5\.4/)
+assert.equal(decode(routingHost.effective(ROUTING_A)).r, 1)
+const multiTool = routingHost.resolvedTool(ROUTING_A, 'opencode_run')
+assert.notEqual(multiTool, routingBaseTool)
+assert.deepEqual(multiTool.parameters.required, ['lane', 'prompt', 'model'])
+assert.deepEqual(multiTool.parameters.properties.model.enum, [DSF, KIMI, GLM])
+assert.match(multiTool.guidance.text, /MODEL ROUTING/)
+assert.match(multiTool.guidance.text, /allows two or more models/)
+assert.equal(ROUTING_A.scopedTools.size, 1)
+
+const multiSpawnsBefore = routingHost.spawns.length
+const multiJobsBefore = routingHost.jobRecords.size
+await assert.rejects(
+  routingHost.tools.get('opencode_run').execute(
+    { lane: 'multi-missing', prompt: 'must choose an allowed model' },
+    { agent: ROUTING_A, signal: new AbortController().signal },
+  ),
+  error => /model is required when two or more models are allowed/.test(error.message),
+)
+assert.equal(routingHost.spawns.length, multiSpawnsBefore)
+assert.equal(routingHost.jobRecords.size, multiJobsBefore)
+result = await routingHost.tools.get('opencode_run').execute(
+  { lane: 'multi-glm', prompt: 'route to glm', model: GLM },
+  { agent: ROUTING_A, signal: new AbortController().signal },
+)
+assertRunCall(routingHost.spawns.at(-1).argv, { model: GLM, prompt: 'route to glm' })
+assert.equal(decode(routingHost.effective(ROUTING_A)).m, KIMI, '单次路由不修改用户当前模型')
+await [...routingHost.jobRecords.values()].at(-1).settled
+
+// 多模型模式中隐藏当前模型或让允许集合排除当前模型都会被提示拒绝。
+result = await routingHost.command(ROUTING_A, ' hide ' + KIMI)
+assert.equal(result.kind, 'error'); assert.match(result.text, /当前调用模型/)
+result = await routingHost.command(ROUTING_A, ' visible ' + DSF + ' ' + GLM)
+assert.equal(result.kind, 'error'); assert.match(result.text, /必须保留在多模型路由的允许集合中/)
+result = await routingHost.command(ROUTING_A, ' visible ' + DSF + ' ' + KIMI)
+assert.equal(result.kind, 'success')
+const narrowedMultiTool = routingHost.resolvedTool(ROUTING_A, 'opencode_run')
+assert.deepEqual(narrowedMultiTool.parameters.properties.model.enum, [DSF, KIMI])
+await assert.rejects(
+  routingHost.tools.get('opencode_run').execute(
+    { lane: 'multi-hidden', prompt: 'must reject hidden glm', model: GLM },
+    { agent: ROUTING_A, signal: new AbortController().signal },
+  ),
+  error => /不在当前会话允许的模型集合/.test(error.message),
+)
+
+// 关闭多模型路由立即回到锁定当前模型；持有旧多模型 schema 也只能启动当前模型。
+result = await routingHost.command(ROUTING_A, ' route off')
+assert.equal(result.kind, 'success')
+assert.match(result.text, /已关闭多模型路由/)
+assert.equal(decode(routingHost.effective(ROUTING_A)).r, 0)
+const relockedTool = routingHost.resolvedTool(ROUTING_A, 'opencode_run')
+assert.deepEqual(relockedTool.parameters.properties.model.enum, [KIMI])
+assert.deepEqual(relockedTool.parameters.required, ['lane', 'prompt'])
+await assert.rejects(
+  multiTool.execute(
+    { lane: 'stale-multi', prompt: 'old multi schema must not allow glm', model: GLM },
+    { agent: ROUTING_A, signal: new AbortController().signal },
+  ),
+  error => /锁定使用/.test(error.message),
+)
+result = await routingHost.tools.get('opencode_run').execute(
+  { lane: 'relocked-kimi', prompt: 'relocked current model' },
+  { agent: ROUTING_A, signal: new AbortController().signal },
+)
+assertRunCall(routingHost.spawns.at(-1).argv, { model: KIMI, prompt: 'relocked current model' })
+await [...routingHost.jobRecords.values()].at(-1).settled
+
+// 关闭主开关时多模型路由被清除，且关闭状态下不能开启路由。
+await routingHost.command(ROUTING_A, ' route on')
+assert.equal(decode(routingHost.effective(ROUTING_A)).r, 1)
+await routingHost.command(ROUTING_A, ' off')
+state = decode(routingHost.effective(ROUTING_A))
+assert.equal(state.e, 0); assert.equal(state.r, 0)
+result = await routingHost.command(ROUTING_A, ' route on')
+assert.equal(result.kind, 'error'); assert.match(result.text, /只能在 OpenCode 已开启时设置/)
+await routingHost.command(ROUTING_A, ' on')
+
+// 排队任务在真正启动前复核实时允许集合：切换模型后旧模型排队任务不启动。
+const modelQueueHost = createHost({ manualRuns: true })
+const cleanupModelQueue = await apply(modelQueueHost.ctx, {
+  ...config,
+  discoverModels: false,
+  models: [
+    { id: DSF, label: 'DeepSeek V4.1 Flash 1214' },
+    { id: KIMI, label: 'Kimi K3.1 Pro' },
+    { id: GLM, label: 'GLM-5.4' },
+  ],
+})
+const MQ = modelQueueHost.agent('MODEL-QUEUE')
+const mqFirst = capture(modelQueueHost.tools.get('opencode_run').execute(
+  { lane: 'mq-lane', prompt: 'held first task' },
+  { agent: MQ, signal: new AbortController().signal },
+))
+await tick()
+const mqSecond = capture(modelQueueHost.tools.get('opencode_run').execute(
+  { lane: 'mq-lane', prompt: 'queued second task' },
+  { agent: MQ, signal: new AbortController().signal },
+))
+await tick()
+assert.equal(modelQueueHost.runs.length, 1, '同 lane 第二个任务在排队')
+result = await modelQueueHost.command(MQ, ' model ' + KIMI)
+assert.equal(result.kind, 'success')
+const mqFirstRun = modelQueueHost.runs[0]
+mqFirstRun.finish(0)
+const mqFirstResult = await mqFirst
+assert.equal(mqFirstResult.ok, true, '已启动任务不因模型切换被自动终止')
+await tick()
+assert.equal(modelQueueHost.runs.length, 1, '排队任务在启动前复核失败，不交给 CLI')
+const mqSecondResult = await mqSecond
+assert.equal(mqSecondResult.ok, false)
+assert.match(mqSecondResult.error.message, /锁定使用|任务未启动|已不被允许/)
+const mqJobs = [...modelQueueHost.jobRecords.values()]
+assert.equal(mqJobs[0].status, 'completed')
+assert.equal(mqJobs[1].status, 'failed')
+
+// 排队期间关闭多模型路由：已启动任务继续，尚未启动的旧模型排队任务不交给 CLI。
+result = await modelQueueHost.command(MQ, ' route on')
+assert.equal(result.kind, 'success')
+const mqMultiFirst = capture(modelQueueHost.tools.get('opencode_run').execute(
+  { lane: 'mq-multi', prompt: 'held multi task', model: DSF },
+  { agent: MQ, signal: new AbortController().signal },
+))
+await tick()
+const mqMultiSecond = capture(modelQueueHost.tools.get('opencode_run').execute(
+  { lane: 'mq-multi', prompt: 'queued multi task', model: DSF },
+  { agent: MQ, signal: new AbortController().signal },
+))
+await tick()
+assert.equal(modelQueueHost.runs.length, 2, '多模型模式首个任务已启动，第二个在排队')
+result = await modelQueueHost.command(MQ, ' route off')
+assert.equal(result.kind, 'success')
+modelQueueHost.runs[1].finish(0)
+const mqMultiFirstResult = await mqMultiFirst
+assert.equal(mqMultiFirstResult.ok, true, '已启动的多模型任务不被自动终止')
+await tick()
+assert.equal(modelQueueHost.runs.length, 2, '关闭路由后排队任务在启动前复核失败')
+const mqMultiSecondResult = await mqMultiSecond
+assert.equal(mqMultiSecondResult.ok, false)
+assert.match(mqMultiSecondResult.error.message, /锁定使用|任务未启动|已不被允许/)
+await cleanupModelQueue()
+modelQueueHost.restore()
+
+// Agent 销毁与插件卸载都会释放作用域工具覆盖。
+result = await routingHost.command(ROUTING_D, ' route on')
 assert.equal(result.kind, 'success')
 assert.equal(ROUTING_D.scopedTools.size, 1)
 routingHost.handlers.get('agent/disposed')({ agent: ROUTING_D })
 await tick()
 assert.equal(ROUTING_D.scopedTools.size, 0, 'Agent 销毁释放作用域工具覆盖')
-result = await routingHost.command(ROUTING_A, ' hide ' + GLM)
+result = await routingHost.command(ROUTING_A, ' route on')
 assert.equal(result.kind, 'success')
 assert.equal(ROUTING_A.scopedTools.size, 1)
 await cleanupRouting()
@@ -1999,28 +2079,46 @@ assert.equal(routingHost.providers.size, 0)
 assert.equal(ROUTING_A.scopedTools.size, 0, '插件卸载释放作用域工具覆盖')
 routingHost.restore()
 
-// 发现为不可用的可见模型在启动前被拒绝。
+// 当前模型在发现结果中不可用：锁定模式拒绝启动且不登记 job，也不能开启多模型路由。
 const unavailableRoutingHost = createHost({
   modelsOutput: `${DSF}\n`,
   versionOutput: 'opencode 9.9.9-route\n',
 })
 const cleanupUnavailableRouting = await apply(unavailableRoutingHost.ctx, {
   ...config,
+  model: KIMI,
   discoverModels: true,
   discoveryTimeoutMs: 1234,
-  models: [
-    { id: DSF, label: 'DeepSeek V4.1 Flash 1214' },
-    { id: KIMI, label: 'Kimi K3.1 Pro' },
-    { id: GLM, label: 'GLM-5.4' },
-  ],
+  models: [{ id: KIMI, label: 'Kimi K3.1 Pro' }],
 })
 const UNAVAILABLE_AGENT = unavailableRoutingHost.agent('UNAVAILABLE')
+const unavailableTool = unavailableRoutingHost.tools.get('opencode_run')
+assert.deepEqual(unavailableTool.parameters.required, ['lane', 'prompt'])
+assert.deepEqual(unavailableTool.parameters.properties.model.enum, [KIMI])
 const unavailableSpawnsBefore = unavailableRoutingHost.spawns.length
 await assert.rejects(
-  unavailableRoutingHost.tools.get('opencode_run').execute(
-    { lane: 'unavailable-model', prompt: 'must reject unavailable', model: KIMI },
+  unavailableTool.execute(
+    { lane: 'unavailable-fallback', prompt: 'must reject unavailable active fallback' },
     { agent: UNAVAILABLE_AGENT, signal: new AbortController().signal },
   ),
+  error => /当前不可用/.test(error.message),
+)
+await assert.rejects(
+  unavailableTool.execute(
+    { lane: 'unavailable-explicit', prompt: 'must reject unavailable explicit', model: KIMI },
+    { agent: UNAVAILABLE_AGENT, signal: new AbortController().signal },
+  ),
+  error => /当前不可用/.test(error.message),
+)
+result = await unavailableRoutingHost.command(UNAVAILABLE_AGENT, ' route on')
+assert.equal(result.kind, 'error'); assert.match(result.text, /当前不可用/)
+await assert.rejects(
+  unavailableRoutingHost.providers.get('opencode').start({
+    parent: UNAVAILABLE_AGENT,
+    prompt: [{ type: 'text', text: 'provider must reject unavailable current model' }],
+    cwd: WORK,
+    signal: new AbortController().signal,
+  }),
   error => /当前不可用/.test(error.message),
 )
 assert.equal(unavailableRoutingHost.spawns.length, unavailableSpawnsBefore, '不可用模型不启动 CLI')
@@ -2028,53 +2126,25 @@ assert.equal(unavailableRoutingHost.jobRecords.size, 0, '不可用模型不登�
 await cleanupUnavailableRouting()
 unavailableRoutingHost.restore()
 
-// 只显示一个模型且它已不可用时，省略 model 走活动模型回退也必须被拒绝。
-const soleUnavailableHost = createHost({
-  modelsOutput: `${DSF}\n`,
-  versionOutput: 'opencode 9.9.9-sole-unavailable\n',
-})
-const cleanupSoleUnavailable = await apply(soleUnavailableHost.ctx, {
-  ...config,
-  model: KIMI,
-  discoverModels: true,
-  discoveryTimeoutMs: 1234,
-  models: [{ id: KIMI, label: 'Kimi K3.1 Pro' }],
-})
-const SOLE_UNAVAILABLE_AGENT = soleUnavailableHost.agent('SOLE-UNAVAILABLE')
-const soleUnavailableTool = soleUnavailableHost.tools.get('opencode_run')
-assert.deepEqual(soleUnavailableTool.parameters.required, ['lane', 'prompt'], '仅一个可见模型时 model 可选')
-assert.deepEqual(soleUnavailableTool.parameters.properties.model.enum, [KIMI])
-const soleSpawnsBefore = soleUnavailableHost.spawns.length
-await assert.rejects(
-  soleUnavailableTool.execute(
-    { lane: 'sole-unavailable-fallback', prompt: 'must reject unavailable active fallback' },
-    { agent: SOLE_UNAVAILABLE_AGENT, signal: new AbortController().signal },
-  ),
-  error => /当前不可用/.test(error.message),
-)
-assert.equal(soleUnavailableHost.spawns.length, soleSpawnsBefore, '不可用活动模型回退不启动 CLI')
-assert.equal(soleUnavailableHost.jobRecords.size, 0, '不可用活动模型回退不登记后台任务')
-await cleanupSoleUnavailable()
-soleUnavailableHost.restore()
-
-// 空模型目录：不生成空 enum（非法 JSON Schema），省略 model 并使用 CLI 默认模型。
+// 空模型目录：不生成空 enum（非法 JSON Schema），且没有有效模型时明确报错，不静默使用 CLI 默认模型。
 const emptyCatalogHost = createHost()
 const cleanupEmptyCatalog = await apply(emptyCatalogHost.ctx, { discoverModels: false, models: [] })
 const EMPTY_CATALOG_AGENT = emptyCatalogHost.agent('EMPTY-CATALOG')
 const emptyCatalogTool = emptyCatalogHost.tools.get('opencode_run')
 assert.equal(Object.hasOwn(emptyCatalogTool.parameters.properties, 'model'), false, '空目录时完全不生成 model 属性')
 assert.deepEqual(emptyCatalogTool.parameters.required, ['lane', 'prompt'])
-assert.match(emptyCatalogTool.guidance.text, /No CLI models are configured or visible/)
-assert.match(emptyCatalogTool.description, /omit the model argument and OpenCode CLI uses its configured default model/)
+assert.match(emptyCatalogTool.guidance.text, /No valid OpenCode CLI model is available/)
+assert.match(emptyCatalogTool.description, /No valid OpenCode CLI model is available/)
 assert.doesNotMatch(emptyCatalogTool.description, /model argument is required/)
-const emptyCatalogResult = await emptyCatalogTool.execute(
-  { lane: 'empty-catalog', prompt: 'use cli default model' },
-  { agent: EMPTY_CATALOG_AGENT, signal: new AbortController().signal },
+await assert.rejects(
+  emptyCatalogTool.execute(
+    { lane: 'empty-catalog', prompt: 'must fail without a valid model' },
+    { agent: EMPTY_CATALOG_AGENT, signal: new AbortController().signal },
+  ),
+  error => /没有可用的 OpenCode 模型/.test(error.message),
 )
-assert.equal(emptyCatalogResult.output, 'stub-output')
-assertRunCall(emptyCatalogHost.spawns.at(-1).argv, { model: undefined, prompt: 'use cli default model' })
-const emptyCatalogJob = [...emptyCatalogHost.jobRecords.values()].at(-1)
-await emptyCatalogJob.settled
+assert.equal(emptyCatalogHost.spawns.length, 0, '无有效模型不启动 CLI')
+assert.equal(emptyCatalogHost.jobRecords.size, 0, '无有效模型不登记 job')
 await cleanupEmptyCatalog()
 emptyCatalogHost.restore()
 

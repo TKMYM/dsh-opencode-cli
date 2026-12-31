@@ -4,7 +4,7 @@
 
 **把本机 OpenCode CLI 接入 DeepSeek Harness（DSH），作为独立模型与账号上的委派执行后端。**
 
-`v1.1.0-beta.26.12.31-2` · `DSH 0.4.0-rc.2` · `engines.dsh: ^0.3.0-rc.5 || ^0.4.0-rc.2` · MIT · 纯 ESM，零运行时依赖
+`v1.1.0-beta.26.12.31-3` · `DSH 0.4.0-rc.2` · `engines.dsh: ^0.3.0-rc.5 || ^0.4.0-rc.2` · MIT · 纯 ESM，零运行时依赖
 
 ---
 
@@ -14,16 +14,16 @@ OpenCode CLI bridge 把本机 OpenCode CLI 作为 DSH 主模型可按条件委�
 
 插件同时提供会话级开关、输入栏模型选择、按 lane 持久复用的 OpenCode 会话、上下文预算用尽后的自动摘要交接，以及 DSH 原生「后台任务」状态。插件是纯 JavaScript/ESM，零运行时依赖，不携带账号、API key 或额度。
 
-**近期新特性**：支持按任务选择模型、会话级强制委派、后台任务 Token 构成图与减少动态效果支持，并增强 Host 恢复与清理可靠性。
+**近期新特性**：默认仅锁定当前模型、多模型路由需显式开启并确认允许集合、会话级强制委派、后台任务 Token 构成图与减少动态效果支持，并增强 Host 恢复与清理可靠性。
 
 ### 功能
 
 - **会话级开关**：输入栏右侧的 `OpenCode 开/关` 只控制当前会话的 `opencode_run` 与 `delegate_to_opencode`。关闭后，这两项从该 Agent 的可见工具集中移除，新调用在启动子进程前被拦截，正在运行的 CLI 与该会话同 lane 排队中的调用会被中止。其他会话不受影响；同一 Host 生命周期内重新开启时，保留的 worker 映射可继续使用。右上 `▾` 次级菜单顶部也提供同一开关。
 - **强制委派（会话级）**：主开关开启时，`▾` 子菜单显示红色“强制委派”开关；关闭主开关会隐藏并清除它，重新打开时默认关闭。开启后，只有当前 Agent 获得作用域内的 `opencode_run` 覆盖与强指引：只要用户请求包含 **2 个及以上可同步步骤**（能在同一波并发或独立执行、彼此不等待的可操作步骤），模型必须在本回合立即开始委派（至少一个 `opencode_run`；独立工作流应同消息各发一个并各用不同 lane），不得先自行处理、直接回答或反问是否委派。单步骤、纯问答或严格串行步骤仍按普通条件策略；用户明确要求不委派时可覆盖。该规则由模型识别与遵循，Host 不解析用户语义或在运行时强制拦截。
 - **两个委派入口，共用一套状态与终态**：
-  - `opencode_run`：面向需要前台结果的任务。参数为 `lane`、`prompt`、`model`、`cwd`、`timeoutMs`、`maxOutputBytes`。当会话菜单显示 2 个及以上模型时 `model` 必填且只允许当前可见模型；仅显示 1 个模型时可省略并回退当前活动模型。工具调用方不能修改开关、显示集合或活动模型。
+  - `opencode_run`：面向需要前台结果的任务。参数为 `lane`、`prompt`、`model`、`cwd`、`timeoutMs`、`maxOutputBytes`。默认锁定当前模型：`model` 可省略或传当前模型，schema enum 仅当前项，传其他模型在创建 job 与启动 CLI 前拒绝。只有用户显式开启多模型路由后，才允许在确认的允许集合内按任务选择模型；允许集合有 2 项及以上时 `model` 必填。工具调用方不能修改开关、显示集合、活动模型或多模型路由状态。
   - `delegate_to_opencode`：注册给 DSH subagent 管理器的 external one-shot provider，用于后台异步委派与回传。它的 `lane` 来自规范化后的 `description`，仍使用当前活动模型，与前台入口共用开关、worker 池、任务表和终态。
-- **按任务选择可见模型**：`opencode_run` 的 `model` 枚举来自当前会话显示集合，每次调用的模型写入 argv、worker 键、job 标签与独立 CLI 进程，不修改活动模型。工具描述与 guidance 会列出可见模型标签和 id，并要求主模型按任务难度、能力与成本/延迟选型：简单、机械或琐碎工作优先较轻/较便宜的可用模型，不因最强模型是当前模型就全部派给它；若所有委派任务都很复杂且可见模型中只有一个能胜任，则全部任务都用该模型，但每个独立任务/工作流仍单独发一个 `opencode_run`、使用不同 lane，从而各自启动独立 CLI 子进程，不把一个 worker 包揽全部任务。只有 1 个可见模型时回退该/活动模型。
+- **默认锁定当前模型，多模型路由显式开启**：默认 `multiModel=false`，有效允许集合只有 `[当前模型]`；切换模型单选立即切换唯一允许模型，调整“显示设置”只影响调用菜单显示，不会扩大主模型可调用范围。用户可在子菜单打开“允许主模型在指定模型中选择”，界面会列出实际允许集合并等待确认；开启后有效允许集合为确认的显示集合，`opencode_run` 的 `model` enum 随该集合变化并写入 argv、worker 键、job 标签与独立 CLI 进程，不修改活动模型；关闭后立即回到仅使用当前模型。多模型模式中隐藏当前模型或让允许集合排除当前模型会被拒绝并提示先改选。`delegate_to_opencode` 始终无 `model` 参数并使用当前模型，与 `opencode_run` 共用同一套允许集合与可用性校验。排队任务在真正启动前会复核实时允许集合，收窄范围后不匹配的排队任务不会交给 CLI；已启动任务不自动终止。状态描述符新增可选 `r` 字段（旧状态缺失按锁定处理）。
 - **按条件委派的路由策略**：开关开启只表示允许在满足条件时直接委派，不要求外派。工具描述与 DSH tool guidance 告知主模型：仅当任务足够实质（撰写任务书、等待与复核的开销值得）且交付物与验收标准可独立验证时直接委派；短问题、纯判断类、需要主模型自身判断或用户明确要求主模型处理的任务留在主模型。只有多个互不依赖且各有独立交付物的合格工作才并行，每个使用不同 lane；单个 lane 也是正常选择。worker 返回后由主模型核验关键结论、改动与测试，再整合答复；失败时先读终态诊断，按是否可能通过重试或调整范围解决来决定重试或直接接手。该策略是注入模型上下文的规则，不做 Host 层语义审计，也不是调度强制。
 - **模型发现与两级选择**：插件激活时以有界时间运行 `opencode models`，收集模型 id 并标记显式配置项是否可用；不会发送 prompt 或产生模型调用。显式配置的 `models` 构成初始显示集合；`includeDiscovered:true` 时其余本机模型加入完整目录，但需在 `▾ → 显示设置` 中勾选才会出现在单选列表。可逐项勾选、显示全部可用或恢复默认显示；正在调用的模型锁定保留，必须先切到别的模型才能隐藏。本机不可用的模型不能新加入显示或被选择。当前调用模型不可用时，界面给出警告，`/opencode doctor` 报告明细。**发现失败不再静默退化**：菜单会显示失败原因与“重试模型发现”按钮，后台按 2s、5s 间隔做两次有限重试；也可运行 `/opencode refresh` 手动刷新目录与可用性。刷新会追加新模型且不重复，从本机列表消失的模型保留在目录中并标记为不可用。在显示设置中逐项勾选或取消模型时，复选框以固定蓝底和白色 SVG 勾号显示勾选状态，菜单保持打开并保留当前页与滚动位置，可连续多选；主列表仍以单选圆点选择当前调用模型。模型选择只改变 OpenCode CLI，不改变 DSH 主模型。
 - **委派质量与失败恢复**：工具 guidance 把“只回复确认语/要求重述任务/只做审查但没有实际修改”判为未完成：不要接受，也不要继续追问同一个持久 lane，而是换一个全新 lane，用更短、更声明式的任务书重派一次（写明第一步动作、允许修改的文件、交付物和精确验证命令）。`timeoutMs` 按任务量分档：短检查 `60000–180000`，聚焦实现 `600000–1200000`，真正长任务省略或设 `0`；不要把某个短超时用于宽泛探索。若调用在 OpenCode 会话建立前失败（spawn 失败，或早期非零退出且无 sessionId、无事件），换新 lane 用同一任务重试一次；若超时，缩小/拆开范围或提高 `timeoutMs` 后再试，不原样重复。复杂实现/研究优先选有能力的可见模型，简单机械工作才用轻量模型。
@@ -41,14 +41,15 @@ OpenCode CLI bridge 把本机 OpenCode CLI 作为 DSH 主模型可按条件委�
 | --- | --- |
 | `/opencode on\|off\|status\|toggle` | 查询或切换当前会话开关 |
 | `/opencode force [on\|off\|toggle\|status]` | 查询或切换当前会话的强制委派模式；仅在 OpenCode 已开启时可开启，关闭主开关会同时清除 |
-| `/opencode model [<id>]` | 查看或切换当前会话的 OpenCode 调用模型（仅接受当前显示且可用的模型） |
-| `/opencode show <id>` / `/opencode hide <id>` | 从当前会话的显示集合增删模型；当前调用模型锁定保留 |
-| `/opencode visible [all\|default\|reset\|<id> …]` | 批量设置显示集合；批量设置自动保留当前调用模型 |
+| `/opencode route [on\|off\|toggle\|status]` | 查询或切换当前会话的多模型路由；默认关闭（仅使用当前模型），开启时返回实际允许集合并需用户确认；关闭主开关会同时清除 |
+| `/opencode model [<id>]` | 查看或切换当前会话的 OpenCode 调用模型（仅接受当前显示且可用的模型）；锁定时切换即切换唯一允许模型 |
+| `/opencode show <id>` / `/opencode hide <id>` | 从当前会话的显示集合增删模型；锁定时只影响菜单显示，多模型模式中当前调用模型必须保留 |
+| `/opencode visible [all\|default\|reset\|<id> …]` | 批量设置显示集合；锁定时只影响菜单显示，多模型模式中排除当前模型的显式批量设置会被拒绝 |
 | `/opencode shown` | 列出当前显示集合 |
 | `/opencode refresh` | 重新运行 `opencode models`，更新完整目录、模型可用性与界面状态（`discoverModels:false` 时提示模型发现已关闭） |
 | `/opencode doctor` | 诊断 CLI 版本/路径、模型发现、显示与不可用项、超时、输出上限、worker 预算与交接配置、Token 遥测缓存，以及内存状态与重启边界 |
 
-模型不能通过工具参数修改开关、显示集合或活动调用模型；`opencode_run` 的 `model` 只选择本次调用的可见模型，不改变用户的活动模型设置。
+模型不能通过工具参数修改开关、显示集合、活动调用模型或多模型路由状态；`opencode_run` 的 `model` 只在用户显式开启多模型路由后选择本次调用的允许模型，不改变用户的活动模型设置。
 
 ### 实现方式
 
@@ -64,7 +65,7 @@ OpenCode CLI bridge 把本机 OpenCode CLI 作为 DSH 主模型可按条件委�
 
 #### 调用流程
 
-1. **状态初始化与同步**：插件激活时，每个 live Agent 获得初始状态 `{ enabled:true, forceDelegate:false, model:<config.model>, visible:<显式 models> }`。开关、模型、显示集合改变后，Host 生成有效命令描述符：默认状态使用全局 `/opencode`；非默认状态注册同名 scoped shadow，其 `definitionId` 带版本化前缀 `@local/dsh-opencode-cli/state/v2.` 与 base64url 编码的状态。Client 从 `commands.list` 读取并解码出开关、强制委派、当前模型、已显示模型、完整目录与可选 `ju` Token 统计。纯读取不写会话日志；人工点击通过 DSH 命令通道记录 `command/run` 与 `command/done`。同一 Agent 的状态转移和命令更新串行化，转移失败时尽量回滚。
+1. **状态初始化与同步**：插件激活时，每个 live Agent 获得初始状态 `{ enabled:true, forceDelegate:false, multiModel:false, model:<config.model>, visible:<显式 models> }`。开关、模型、显示集合、多模型路由改变后，Host 生成有效命令描述符：默认状态使用全局 `/opencode`；非默认状态注册同名 scoped shadow，其 `definitionId` 带版本化前缀 `@local/dsh-opencode-cli/state/v2.` 与 base64url 编码的状态（含可选 `r` 多模型路由标志，旧状态缺失按锁定处理）。Client 从 `commands.list` 读取并解码出开关、强制委派、多模型路由、当前模型、已显示模型、完整目录与可选 `ju` Token 统计。纯读取不写会话日志；人工点击通过 DSH 命令通道记录 `command/run` 与 `command/done`。同一 Agent 的状态转移和命令更新串行化，转移失败时尽量回滚。
 2. **开关与权限边界**：Host 用 `agent.ctx.get('tools').restrict({ deny:[…] })` 在关闭时收起工具，并用 `ctx.tools.guard` 在 `opencode_run`、external provider `start()` 入口再次校验。任务与 `AbortController` 绑定到 Agent 作用域；Agent 销毁或插件卸载会取消对应任务并等待子进程退出。
 3. **任务登记**：每个调用由 `startTask` 建立任务记录，关联调用方取消信号，记录开始/结束时间、lane、模型、生效超时与是否已启动。真正启动 CLI 前通过 `ctx.jobs.start({ kind:'opencode', owner:agent.id, … })` 登记并更新进度；登记失败直接报错并禁止启动 CLI。
 4. **调度与轮换**：`runWorkerTask` 在 worker 的 FIFO 轮次内执行。若该 worker 标记了待轮换，先调用旧 worker 生成交接摘要（或机械兜底），再递增 generation、清空 sessionId 与 contextTokens，新建 archived 会话；否则按已有 sessionId 续接或创建首个会话。
@@ -74,11 +75,11 @@ OpenCode CLI bridge 把本机 OpenCode CLI 作为 DSH 主模型可按条件委�
 
 #### 客户端状态桥
 
-`client.js` 通过 module-loader 只静态注入稳定的 `slots` 与 `remote`，运行时按 `remote:commands`（DSH 0.4+ 冒号键）→ `remote.commands`（0.3 点号键）→ `ctx.remote.commands` 的顺序解析命令服务，允许服务稍后就绪。次级菜单使用原生 `<dialog>` 进入 top-layer，避免被输入框容器裁剪；点击外部、Esc 或窗口 resize 会关闭，对话区滚动不会误关闭菜单。显示设置中的复选框使用 `role="checkbox"` 与 `aria-checked`，红色“强制委派”使用 `role="switch"` 与 `aria-checked`，状态由 `/opencode` 描述符 payload 的可选 `f` 字段（`0/1`）恢复；每次操作后重新向 Host 读取权威状态，错误显示在弹窗的 `role="alert"` 区域。这是当前 DSH 未提供第三方动态 Remote 命名空间下的桥接方式：复用已有公开的 commands descriptor 通道，不自行挂载私有 Remote contribution；升级 DSH 时需要回归 `commands.list` 与 `definitionId` 行为。
+`client.js` 通过 module-loader 只静态注入稳定的 `slots` 与 `remote`，运行时按 `remote:commands`（DSH 0.4+ 冒号键）→ `remote.commands`（0.3 点号键）→ `ctx.remote.commands` 的顺序解析命令服务，允许服务稍后就绪。次级菜单使用原生 `<dialog>` 进入 top-layer，避免被输入框容器裁剪；点击外部、Esc 或窗口 resize 会关闭，对话区滚动不会误关闭菜单。显示设置中的复选框使用 `role="checkbox"` 与 `aria-checked`，红色“强制委派”使用 `role="switch"` 与 `aria-checked`，“允许主模型在指定模型中选择”使用 `role="switch"` 并在开启前显示确认框列出实际允许集合；状态由 `/opencode` 描述符 payload 的可选 `f`（强制委派）与 `r`（多模型路由）字段恢复；每次操作后重新向 Host 读取权威状态，错误显示在弹窗的 `role="alert"` 区域。这是当前 DSH 未提供第三方动态 Remote 命名空间下的桥接方式：复用已有公开的 commands descriptor 通道，不自行挂载私有 Remote contribution；升级 DSH 时需要回归 `commands.list` 与 `definitionId` 行为。
 
 #### 强制委派的作用域实现
 
-强制委派保存在每个 live Agent 的会话状态中，默认关闭。`commitState` 规范化时只允许 `enabled:true` 的 Agent 开启它，关闭主开关会同时清除。非默认且开启的 Agent 会在自己的 `agent.ctx.get('tools')` 作用域获得同名 `opencode_run` 覆盖：其 `model` 枚举/必填规则、可见模型列表和 guidance 按当前 `visible` 生成；强制委派时使用独立 guidance section `tool:opencode_run:force`，普通时为全局同 section 的普通指引。DSH 的“近作用域遮蔽远作用域”规则使各 Agent 只解析自己的定义；仅 `visible` 或 `forceDelegate` 变化才重建覆盖，仅活动模型变化时保留同一覆盖对象。关闭强制委派、关闭 OpenCode、Agent 销毁或插件卸载时释放该注册。强制委派属于非默认状态，因此即使模型与显示集合仍是默认值，也会注册 scoped `/opencode` 描述符并在描述中标出“强制委派”。这套机制改变的是交给模型的强规则，不是 Host 对用户请求的语义判断或硬拦截。
+强制委派保存在每个 live Agent 的会话状态中，默认关闭。`commitState` 规范化时只允许 `enabled:true` 的 Agent 开启它，关闭主开关会同时清除。非默认且开启的 Agent 会在自己的 `agent.ctx.get('tools')` 作用域获得同名 `opencode_run` 覆盖：其 `model` 枚举/必填规则、有效允许集合和 guidance 按 `effectiveAllowedModels(state)` 生成（锁定时仅 `[state.model]`，多模型路由开启时为确认的 `visible` 集合）；强制委派时使用独立 guidance section `tool:opencode_run:force`，普通时为全局同 section 的普通指引。DSH 的“近作用域遮蔽远作用域”规则使各 Agent 只解析自己的定义；有效允许集合或 `forceDelegate` 变化（包括锁定模式下切换当前模型、切换多模型路由）都会重建覆盖，仅显示菜单变化在锁定模式下不改变允许集合。关闭强制委派、关闭 OpenCode、Agent 销毁或插件卸载时释放该注册。强制委派属于非默认状态，因此即使模型与显示集合仍是默认值，也会注册 scoped `/opencode` 描述符并在描述中标出“强制委派”。这套机制改变的是交给模型的强规则，不是 Host 对用户请求的语义判断或硬拦截。
 
 #### 多版本兼容设计
 
@@ -169,7 +170,7 @@ node test/version.test.mjs
 npm pack --dry-run
 ```
 
-测试覆盖状态隔离、可见多模型的按任务路由与 scoped 覆盖重建、任务 Token 聚合与描述符 `ju`、开关拦截与取消、持久 lane 与 FIFO、上下文预算与交接兜底、DSH job 登记/终态、超时与真实子进程终止、空输出/非零退出/信号/启动失败、Client 键名兼容、菜单保持与重挂载恢复、强制委派红色开关、展开卡片替换插槽与 Token 构成图动画，以及日期版本号的同日递增、跨日归零与跨月跨年滚动。CI 在 Ubuntu 与 Windows 上运行语法检查、全部测试与打包检查。
+测试覆盖默认锁定当前模型、显式开启/关闭多模型路由与确认集合、旧 schema 持有者的后端实时拒绝、scoped 覆盖重建与排队任务启动前复核、任务 Token 聚合与描述符 `ju`、开关拦截与取消、持久 lane 与 FIFO、上下文预算与交接兜底、DSH job 登记/终态、超时与真实子进程终止、空输出/非零退出/信号/启动失败、Client 键名兼容、菜单保持与重挂载恢复、多模型路由确认框与锁定提示、强制委派红色开关、展开卡片替换插槽与 Token 构成图动画，以及日期版本号的同日递增、跨日归零与跨月跨年滚动。CI 在 Ubuntu 与 Windows 上运行语法检查、全部测试与打包检查。
 
 - 详细架构、配置语义与验证记录：[docs/DETAIL.md](docs/DETAIL.md)
 - 版本变更：[CHANGELOG.md](CHANGELOG.md)
@@ -188,16 +189,16 @@ OpenCode CLI bridge connects the local OpenCode CLI to DeepSeek Harness (DSH) as
 
 The plugin adds a per-session switch, an in-composer model picker, persistent OpenCode sessions keyed by lane, automatic summary handoff when a context budget is reached, and native DSH Background Jobs reporting. It is zero-runtime-dependency ESM JavaScript and ships no credentials, API keys, or quota.
 
-**Recent highlights:** per-task model routing, per-session forced delegation, a Token usage chart in Background Jobs with reduced-motion support, and improved Host recovery and cleanup.
+**Recent highlights:** locked current-model default with explicit opt-in multi-model routing, per-session forced delegation, a Token usage chart in Background Jobs with reduced-motion support, and improved Host recovery and cleanup.
 
 ### Features
 
 - **Per-session switch.** The `OpenCode 开/关` control on the right side of the composer governs only `opencode_run` and `delegate_to_opencode` for that conversation. Turning it off removes both tools from the Agent's visible tool set, blocks new calls before any subprocess starts, and aborts the Agent's running CLI calls plus calls queued on their lanes. Other conversations keep their own state. Re-enabling keeps the worker mapping. The `▾` secondary menu exposes the same switch at its top.
 - **Forced delegation (per session).** When the main switch is on, the `▾` submenu shows a red **强制委派** switch; turning the main switch off hides and clears it, and it starts off again when OpenCode is re-enabled. While on, only that Agent receives a scoped `opencode_run` override and stronger guidance: whenever the user request contains **two or more synchronizable steps** (actionable steps that can proceed concurrently or independently in the same wave without waiting for one another), the model must start delegating in that turn (at least one `opencode_run`; separate workstreams should go out in the same assistant message, one per distinct lane), rather than doing those steps itself first, answering directly, or asking whether to delegate. A single step, pure questions, or strictly sequential steps keep the normal conditional policy; an explicit user request not to delegate overrides the mode. The model interprets and follows this rule; the Host does not parse user semantics or enforce it at runtime.
 - **Two delegation entry points sharing one state and terminal outcome.**
-  - `opencode_run` is the foreground tool for tasks that need a result. Its parameters are `lane`, `prompt`, `model`, `cwd`, `timeoutMs`, and `maxOutputBytes`. When two or more models are visible in the session, `model` is required and limited to currently visible models; with only one visible model it is optional and falls back to the active model. Tool callers cannot change the switch, visible set, or active model.
-  - `delegate_to_opencode` is an external one-shot provider registered with the DSH subagent manager for asynchronous background work and delivery. Its lane is derived from the normalized `description`; it still uses the active model and shares the switch, worker pool, task table, and terminal object with the foreground tool.
-- **Per-task routing across visible models.** The `model` enum comes from the session's visible set. Each call writes its chosen model into argv, the worker key, job label, and its own CLI process without changing the active model. Tool descriptions and guidance list the visible models (label and id) and require the main model to choose deliberately by task difficulty, capability, and cost/latency: simple, mechanical, or trivial work should go to a lighter/cheaper capable model instead of defaulting to the strongest or most expensive one just because it is active. If every delegated task is complex and only one visible model can handle it, all those tasks use that one capable model—but each independent task/workstream still gets its own `opencode_run` call and distinct lane so multiple CLI subprocesses run, never one worker doing everything serially. With only one visible model, it falls back to that/active model.
+  - `opencode_run` is the foreground tool for tasks that need a result. Its parameters are `lane`, `prompt`, `model`, `cwd`, `timeoutMs`, and `maxOutputBytes`. By default the session is locked to the current model: `model` is optional and the schema enum contains only that model; any other model is rejected before creating a job or starting the CLI. Only after the user explicitly enables multi-model routing may the main model choose among the confirmed allowed set; when that set has two or more models, `model` is required. Tool callers cannot change the switch, visible set, active model, or multi-model routing mode.
+  - `delegate_to_opencode` is an external one-shot provider registered with the DSH subagent manager for asynchronous background work and delivery. Its lane is derived from the normalized `description`; it has no `model` parameter, always uses the current model through the same Host allowed-set and availability validation, and shares the switch, worker pool, task table, and terminal object with the foreground tool.
+- **Locked current model by default; multi-model routing is opt-in.** `multiModel` defaults to `false` and the effective allowed set is `[current model]`. Selecting a model switches the sole allowed model; display settings only affect menu visibility while locked. The submenu offers “允许主模型在指定模型中选择”; enabling it lists the actual allowed set for confirmation, and the resulting allowed set drives the `opencode_run` `model` enum, worker key, job label, and CLI argv without changing the active model. Disabling it immediately returns to the current model. In multi-model mode, hiding or excluding the current model is rejected with a prompt to switch first. Queued tasks recheck the live allowed set before starting, so narrowing the set stops mismatched queued tasks without silently switching models; already-started tasks are not auto-cancelled. The state descriptor adds optional `r` (missing means locked).
 - **Conditional delegation policy.** Enabling the switch grants permission to delegate when the task qualifies; it does not require delegation. Tool descriptions and DSH tool guidance tell the main model to delegate directly only for substantive tasks where the briefing, waiting, and review cost is worthwhile and the deliverables and acceptance criteria are independently verifiable. Short questions, judgment calls, tasks that require the main model's own assessment, and tasks where the user asked the main model to handle them stay in the main model. Only genuinely independent qualifying work is parallelized, each on its own lane; a single lane is normal. After a worker returns, the main model verifies key claims, changes, and tests before integrating them, and after a failure reads the terminal diagnostic before deciding whether a retry or scope change is likely to help. This is guidance injected into model context, not Host-enforced routing or semantic auditing.
 - **Model discovery and two-level selection.** Activation runs `opencode models` within a bounded timeout to collect model IDs and mark whether explicitly configured models are available; it sends no prompt and makes no model call. Explicit `models` form the initial visible set. With `includeDiscovered:true`, other local models enter the full catalog but remain hidden until checked in `▾ → 显示设置`. Users can toggle individual models, show all available models, or restore defaults. The active model is locked into the visible set until another model is selected. Unavailable models cannot be newly shown or selected. If the active model is unavailable, the UI warns and `/opencode doctor` reports details. **Discovery failure is no longer silent:** the menu shows the error and a retry button, while the Host performs two bounded background retries after 2s and 5s; `/opencode refresh` reruns discovery on demand. Refreshing appends new models without duplicates and keeps models that disappeared from the local CLI, marked unavailable. Toggling choices in visibility settings shows a ✓ checkmark, keeps the menu open, preserves the current page and scroll position, and supports repeated multi-select; the main picker still uses single-select radio dots for the active model. Model selection changes only the OpenCode CLI model, never the DSH main model.
 - **Delegation quality and recovery.** Tool guidance treats an acknowledgment-only reply, a request to restate the task, or a review without the required edits as incomplete: do not accept it and do not keep prompting the same persistent lane; retry once in a fresh lane with a shorter declarative brief naming the first action, allowed files, deliverable, and exact verification command. Budget `timeoutMs` by task size—`60000–180000` for short checks, `600000–1200000` for focused implementation, or omit/`0` for genuinely long work; do not apply one short timeout to broad exploration. If a call fails before an OpenCode session exists (spawn failure, or an early nonzero exit with no sessionId and no events), retry once on a fresh lane with the same task. After a timeout, narrow/split the scope or raise `timeoutMs` rather than retrying identically. Route complex implementation or research to a capable visible model; only simple mechanical work should use the lighter model.
@@ -215,14 +216,15 @@ The plugin adds a per-session switch, an in-composer model picker, persistent Op
 | --- | --- |
 | `/opencode on\|off\|status\|toggle` | Read or change the current conversation's switch |
 | `/opencode force [on\|off\|toggle\|status]` | Read or change the current conversation's forced-delegation mode; it can be enabled only while OpenCode is on, and turning the main switch off clears it |
-| `/opencode model [<id>]` | Show or change the current OpenCode model; accepts only currently visible and available models |
-| `/opencode show <id>` / `/opencode hide <id>` | Add or remove a model from the current conversation's visible set; the active model stays locked in |
-| `/opencode visible [all\|default\|reset\|<id> …]` | Replace or reset the visible set in bulk; batch changes preserve the active model |
+| `/opencode route [on\|off\|toggle\|status]` | Read or change the current conversation's multi-model routing; off by default (current model only), enabling returns the actual allowed set for user confirmation, and turning the main switch off clears it |
+| `/opencode model [<id>]` | Show or change the current OpenCode model; accepts only currently visible and available models; while locked, switching also switches the sole allowed model |
+| `/opencode show <id>` / `/opencode hide <id>` | Add or remove a model from the current conversation's visible set; while locked this only affects menu visibility, and multi-model mode keeps the active model in the allowed set |
+| `/opencode visible [all\|default\|reset\|<id> …]` | Replace or reset the visible set in bulk; while locked this only affects menu visibility, and multi-model mode rejects explicit sets excluding the active model |
 | `/opencode shown` | List the current visible set |
 | `/opencode refresh` | Rerun `opencode models` to refresh the full catalog, availability, and UI state (`discoverModels:false` reports that discovery is disabled) |
 | `/opencode doctor` | Report CLI version/path, model discovery, visible and unavailable models, timeout, output limit, worker budgets, handoff settings, Token telemetry cache, and the in-memory/restart boundary |
 
-The model cannot change the switch, visible set, or active model through tool arguments.
+The model cannot change the switch, visible set, active model, or multi-model routing state through tool arguments. `opencode_run`'s `model` only chooses among the allowed set after the user explicitly enables multi-model routing, and never changes the active model.
 
 ### How it is implemented
 
@@ -347,7 +349,7 @@ node test/version.test.mjs
 npm pack --dry-run
 ```
 
-Tests cover state isolation, per-task model routing across visible models, scoped override rebuilding and isolation, task token aggregation and descriptor `ju`, switch blocking and cancellation, persistent lanes and FIFO ordering, context budgets and handoff fallback, DSH job registration and terminal states, timeouts and real subprocess termination, empty output, non-zero exits, signals, spawn failures, Client key compatibility, menu persistence, scroll restoration, forced-delegation red UI, the expanded background-job shadow slot and animated Token chart, and date-based version increments with same-day rollover and next-day/month/year resets. CI runs syntax checks, all tests, and package checks on Ubuntu and Windows.
+Tests cover the locked current-model default, explicit multi-model routing opt-in with confirmed allowed sets, live backend rejection for stale schemas, scoped override rebuilding and queued-task rechecks, task token aggregation and descriptor `ju`, switch blocking and cancellation, persistent lanes and FIFO ordering, context budgets and handoff fallback, DSH job registration and terminal states, timeouts and real subprocess termination, empty output, non-zero exits, signals, spawn failures, Client key compatibility, menu persistence, scroll restoration, multi-model confirmation and locked hints, forced-delegation red UI, the expanded background-job shadow slot and animated Token chart, and date-based version increments with same-day rollover and next-day/month/year resets. CI runs syntax checks, all tests, and package checks on Ubuntu and Windows.
 
 - Architecture, configuration semantics, and validation records: [docs/DETAIL.md](docs/DETAIL.md)
 - Change history: [CHANGELOG.md](CHANGELOG.md)

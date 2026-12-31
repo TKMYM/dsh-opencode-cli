@@ -318,7 +318,7 @@ const models = [
   { id: 'provider/model-b', label: 'Model B' },
   { id: 'provider/model-c', label: 'Model C' },
 ]
-const hostState = { enabled: true, forceDelegate: false, model: 'provider/model-a', visible: ['provider/model-a'], jobTokens: {}, discovery: null }
+const hostState = { enabled: true, forceDelegate: false, multiModel: false, model: 'provider/model-a', visible: ['provider/model-a'], jobTokens: {}, discovery: null }
 const executed = []
 let listCalls = 0
 
@@ -327,6 +327,7 @@ function descriptor() {
     v: 2,
     e: hostState.enabled ? 1 : 0,
     f: hostState.forceDelegate ? 1 : 0,
+    ...(typeof hostState.multiModel === 'boolean' ? { r: hostState.multiModel ? 1 : 0 } : {}),
     m: hostState.model,
     mv: [...hostState.visible],
     c: models.map(item => [item.id, item.label, 1]),
@@ -385,11 +386,16 @@ const commands = {
       hostState.forceDelegate = true
     } else if (line === '/opencode force off') {
       hostState.forceDelegate = false
+    } else if (line === '/opencode route on') {
+      hostState.multiModel = true
+    } else if (line === '/opencode route off') {
+      hostState.multiModel = false
     } else if (line === '/opencode on') {
       hostState.enabled = true
     } else if (line === '/opencode off') {
       hostState.enabled = false
       hostState.forceDelegate = false
+      hostState.multiModel = false
     }
     return { ok: true, value: { result: { kind: 'success', text: 'ok' } } }
   },
@@ -540,6 +546,86 @@ assert.equal(fifth.tree.props['data-force-delegate'], 'off')
 forceRow = findOne(fifth.tree, node => node.props && node.props['data-opencode-force-delegate'] !== undefined)
 assert.equal(forceRow.props['aria-checked'], false, '重新开启主开关后强制委派默认关闭')
 fifth.unmount()
+
+// 默认锁定当前模型；多模型路由需在菜单中显式确认，显示设置只影响菜单。
+hostState.enabled = true
+hostState.forceDelegate = false
+hostState.multiModel = false
+hostState.model = 'provider/model-a'
+hostState.visible = ['provider/model-a', 'provider/model-b', 'provider/model-c']
+executed.length = 0
+const multiSession = harness.mount(commands, 'multi-model-session')
+await settle(multiSession)
+assert.equal(multiSession.tree.props['data-model-scope'], 'locked')
+assert.equal(multiSession.tree.props['data-multi-model'], 'off')
+trigger = findOne(multiSession.tree, node => node.props && node.props['data-opencode-menu-trigger'] !== undefined)
+trigger.props.onClick({})
+await settle(multiSession)
+let scopeBadge = findOne(multiSession.tree, node => node.props && node.props['data-opencode-model-scope'] !== undefined)
+assert.match(JSON.stringify(scopeBadge), /仅使用 Model A/)
+let multiSwitch = findOne(multiSession.tree, node => node.props && node.props['data-opencode-multi-model'] !== undefined)
+assert.equal(multiSwitch.props.role, 'switch')
+assert.equal(multiSwitch.props['aria-checked'], false, '多模型路由默认关闭')
+assert.match(JSON.stringify(multiSwitch), /允许主模型在指定模型中选择/)
+assert.equal(findAll(multiSession.tree, node => node.props && node.props['data-opencode-multi-model-confirm'] !== undefined).length, 0)
+multiSwitch.props.onClick({})
+await settle(multiSession)
+assert.equal(executed.includes('/opencode route on'), false, '开启前不直接提交命令')
+const confirmBox = findOne(multiSession.tree, node => node.props && node.props['data-opencode-multi-model-confirm'] !== undefined)
+assert.match(JSON.stringify(confirmBox), /Model A/)
+assert.match(JSON.stringify(confirmBox), /Model B/)
+assert.match(JSON.stringify(confirmBox), /Model C/)
+assert.match(JSON.stringify(confirmBox), /实际允许的模型（3 个）/)
+findOne(multiSession.tree, node => node.props && node.props['data-opencode-multi-model-confirm-cancel'] !== undefined).props.onClick({})
+await settle(multiSession)
+assert.equal(findAll(multiSession.tree, node => node.props && node.props['data-opencode-multi-model-confirm'] !== undefined).length, 0, '取消确认不改变状态')
+assert.equal(executed.includes('/opencode route on'), false)
+multiSwitch = findOne(multiSession.tree, node => node.props && node.props['data-opencode-multi-model'] !== undefined)
+multiSwitch.props.onClick({})
+await settle(multiSession)
+findOne(multiSession.tree, node => node.props && node.props['data-opencode-multi-model-confirm-on'] !== undefined).props.onClick({})
+await settle(multiSession)
+assert.ok(executed.includes('/opencode route on'), '确认后通过既有命令通道开启多模型路由')
+assert.equal(hostState.multiModel, true)
+assert.equal(multiSession.tree.props['data-multi-model'], 'on')
+assert.equal(multiSession.tree.props['data-model-scope'], 'multi')
+scopeBadge = findOne(multiSession.tree, node => node.props && node.props['data-opencode-model-scope'] !== undefined)
+assert.match(JSON.stringify(scopeBadge), /多模型路由 · 3 个模型/)
+findOne(multiSession.tree, node => node.props && node.props['data-opencode-settings'] !== undefined).props.onClick({})
+await settle(multiSession)
+const multiHelp = findOne(multiSession.tree, node => node.props && node.props['data-opencode-settings-help'] !== undefined)
+assert.match(JSON.stringify(multiHelp), /勾选的模型构成主模型可选的允许集合/)
+const activeCheckbox = findAll(multiSession.tree, node => node.props && node.props['data-opencode-visible-model'] !== undefined)
+  .find(node => node.props['data-opencode-visible-model'] === 'provider/model-a')
+assert.equal(activeCheckbox.props.disabled, true, '多模型模式当前模型不可被隐藏')
+assert.match(String(activeCheckbox.props.title), /请先切换到其它模型/)
+// 关闭多模型路由后回到锁定状态。
+findOne(multiSession.tree, node => node.props && node.props['data-opencode-settings-back'] !== undefined).props.onClick({})
+await settle(multiSession)
+multiSwitch = findOne(multiSession.tree, node => node.props && node.props['data-opencode-multi-model'] !== undefined)
+multiSwitch.props.onClick({})
+await settle(multiSession)
+assert.ok(executed.includes('/opencode route off'), '关闭多模型路由通过既有命令通道')
+assert.equal(hostState.multiModel, false)
+assert.equal(multiSession.tree.props['data-model-scope'], 'locked')
+assert.equal(multiSession.tree.props['data-multi-model'], 'off')
+// 锁定模式显示设置帮助明确只影响菜单。
+findOne(multiSession.tree, node => node.props && node.props['data-opencode-settings'] !== undefined).props.onClick({})
+await settle(multiSession)
+const lockedHelp = findOne(multiSession.tree, node => node.props && node.props['data-opencode-settings-help'] !== undefined)
+assert.match(JSON.stringify(lockedHelp), /只影响调用菜单显示/)
+assert.match(JSON.stringify(lockedHelp), /不会扩大主模型可调用范围/)
+multiSession.unmount()
+// 缺少模式字段的旧描述符按锁定模式处理。
+hostState.multiModel = undefined
+hostState.visible = ['provider/model-a', 'provider/model-b']
+const legacyStateSession = harness.mount(commands, 'legacy-state-session')
+await settle(legacyStateSession)
+assert.equal(legacyStateSession.tree.props['data-model-scope'], 'locked', '旧状态缺少 r 字段按锁定处理')
+assert.equal(legacyStateSession.tree.props['data-multi-model'], 'off')
+legacyStateSession.unmount()
+hostState.multiModel = false
+hostState.visible = ['provider/model-a']
 
 // 背景任务展开卡片：覆盖 DSH 原生 background-jobs 内容插槽，渲染终端输出、复制按钮与下方 Token 构成图（窄栏上下堆叠）。
 hostState.enabled = true

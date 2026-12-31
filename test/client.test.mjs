@@ -86,5 +86,8 @@ assert.match(source, /data-opencode-discovery': 'failed'/)
 assert.match(source, /data-opencode-discovery-retry/)
 assert.match(source, /'\/opencode refresh'/)
 assert.match(source, /data-opencode-refresh/)
+assert.match(source, /data-opencode-multi-model/)
+assert.match(source, /data-opencode-model-scope/)
+assert.match(source, /data-opencode-multi-model-confirm/)
 
 console.log('client tests passed: dynamic remote command resolution across DSH service-key conventions and discovery refresh controls')

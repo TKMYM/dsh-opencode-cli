@@ -2,6 +2,12 @@
 
 把 **本机 OpenCode CLI** 作为 DSH 主模型可按条件委派的外部执行子进程池。设计目标是在开关开启时，让主模型只把足够实质、值得撰写任务书/等待/复核且交付物与验收标准可独立验证的独立工作，直接交给 OpenCode 的另一模型/账号；其余工作（尤其是短问题与需要主模型判断的事项）由主模型直接完成。它是外部模型桥接与持久 worker 调度插件，不改写 DSH 内置子代理/Agent Teams 及其它工具的注册。
 
+## 模型锁定与多模型路由（2026-12-31，版本 26.12.31-3）
+
+旧实现把界面模型单选写入 `state.model`，但 `opencode_run` 的 `model` 枚举与后端校验使用 `state.visible`；`visible` 默认包含配置的四个模型，因此只选 1214 时主模型仍可传 Kimi/GLM。现在默认 `multiModel=false`：有效允许集合由 `effectiveAllowedModels(state)` 计算为 `[state.model]`，`opencode_run` 的 schema `model` 可选且 enum 仅当前项；其他模型在创建 job、查找 worker、启动 CLI 前被拒绝。锁定模式下显示设置只影响菜单。
+
+多模型路由必须由用户显式开启：`/opencode route on` 或子菜单“允许主模型在指定模型中选择”，界面先列出实际允许集合等待确认；开启后有效集合为确认的显示集合，集合达两项时 `model` 必填。`/opencode route off`、关闭主开关或新会话恢复锁定。`delegate_to_opencode` 仍无 `model` 参数，通过 `resolveProviderModel` 使用当前模型并执行相同的目录/可用性校验。`commitState` 在有效集合或强制委派变化时重建 scoped `opencode_run`；`execute` 读取实时状态，旧 schema 不能放行；`assertQueuedModelAllowed` 在 worker FIFO 真正启动前复核允许集合，不匹配的排队任务失败且不启动 CLI，已启动任务不自动终止。状态描述符新增可选 `r` 字段，旧描述符缺失时按锁定处理。
+
 ## 设计目标与成本边界
 
 - **省的是主模型消耗，不是总消耗。** 外派会增加执行者数量；并行越多，总请求与总 token 通常越高。同 lane 续接会话时，后续调用会携带此前上下文，OpenCode 输入 token 往往随轮次上升；上下文轮换时的模型摘要还要一次额外 OpenCode 调用。本插件不统计费用、不控制 OpenCode 额度，也不保证 OpenCode 模型比主模型便宜。
@@ -95,7 +101,7 @@ DSH 的 `engines.dsh` 是加载前契约闸门，正确做法是保留它并维�
 
 ## 版本号规则（2026-12-30 起）
 
-- 主前缀保留 `v1.1.0-beta`，后缀改为 `<YY>.<MM>.<DD>-<N>`，当前为 `v1.1.0-beta.26.12.31-2`。`package.json` 使用不带 `v` 的合法 SemVer 字符串 `1.1.0-beta.26.12.31-2`；`YY.MM.DD` 取运行脚本机器的本地自然日，月份、日期、序号按两位/两位/十进制表示，日期的月和日补足两位。
+- 主前缀保留 `v1.1.0-beta`，后缀改为 `<YY>.<MM>.<DD>-<N>`，当前为 `v1.1.0-beta.26.12.31-3`。`package.json` 使用不带 `v` 的合法 SemVer 字符串 `1.1.0-beta.26.12.31-3`；`YY.MM.DD` 取运行脚本机器的本地自然日，月份、日期、序号按两位/两位/十进制表示，日期的月和日补足两位。
 - `N` 是当天第几轮修改：一轮用户反馈对应的完整修改或一次发版计 1，不按改动文件数、工具调用数或 Git 提交数计。同日下一轮为 `N+1`；日期变为下一天时重置为 `1`，与 DSH 会话是否相同无关。示例：2026-12-12 第 6 次修改为 `1.1.0-beta.26.12.12-6`，2026-12-13 第一次修改为 `1.1.0-beta.26.12.13-1`；跨月、跨年同理。
 - 下一版本号由 `scripts/version.mjs` 的 `nextDatedBetaVersion(currentVersion, now)` 计算，对应命令 `npm run version:next`。它从当前 `package.json` 版本解析主前缀与上次日期：日期等于今天则序号 +1，否则用今天日期并从 1 开始。脚本只打印结果，不写文件；旧式 `1.1.0-beta.4` 会报格式不匹配，需人工首次迁移。
 - 版本更新时同步 `package.json`、README 顶部徽标与版本规则、`CHANGELOG.md` 新条目、本文档和 `docs/DISTRIBUTION.md` 的当前版本引用；历史 CHANGELOG 不改。提交并推送发布提交后再运行 `npm run market:pin` 更新 `docs/market/index.json` 的固定提交、版本与时间。`test/version.test.mjs` 锁定同日递增、跨日归零、跨月跨年、闰年、非法输入拒绝和包/README/CLI 同步。
@@ -134,7 +140,7 @@ DSH 的 `engines.dsh` 是加载前契约闸门，正确做法是保留它并维�
 - 自动模型交接本身失败、超时、被取消或返回空文本时：取消不产生新 worker；非取消失败用最近最多 4 轮、每轮提示/结果各有界截断的机械摘要兜底，可能丢失更早细节。旧 OpenCode session 不自动删除，长期使用需在 OpenCode 侧管理存储；插件重启后不会恢复旧 lane 映射，具体边界与手工清理方式见上文「内存状态与重启边界」。
 - `delegate_to_opencode` 的 lane 来自主模型填写的 `description` 经小写/空白转连字符/截断 64 字符后的值；不同描述即不同 worker，近似但不同的描述不会自动合并。需要稳定复用时描述应保持一致。
 - `opencode_run` 的并发安全声明允许 DSH 并行调度；插件保证同 lane 的任务串行、不同 lane 的任务可并行，但不提供文件锁、工作树隔离或冲突合并。并行任务必须互不依赖；并发修改同一仓库/文件可能互相覆盖，应只读分流或使用独立目录/工作树。
-- 这是本地 `private` bundle（`1.1.0-beta.26.12.31-2`，MIT 许可）供 zip/目录分发；若要发布到 npm，还需使用发布者自己拥有的包作用域与 registry 配置，本包保留 `@local` 名称以免破坏本机安装。
+- 这是本地 `private` bundle（`1.1.0-beta.26.12.31-3`，MIT 许可）供 zip/目录分发；若要发布到 npm，还需使用发布者自己拥有的包作用域与 registry 配置，本包保留 `@local` 名称以免破坏本机安装。
 
 ## 验证记录（2026-12-26 至 2026-12-27）
 
